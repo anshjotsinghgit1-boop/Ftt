@@ -54,6 +54,7 @@ def main_menu() -> InlineKeyboardMarkup:
 def owner_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👥 Open member directory", callback_data="poster", style="success")],
+        [InlineKeyboardButton(text="🛠 Manage members", callback_data="manage", style="primary")],
         [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about", style="primary")],
     ])
 
@@ -80,7 +81,8 @@ async def init_db():
           created_at TEXT NOT NULL, reviewer_id INTEGER, reviewed_at TEXT
         );
         CREATE TABLE IF NOT EXISTS sessions(
-          user_id INTEGER PRIMARY KEY, awaiting_application INTEGER DEFAULT 0
+          user_id INTEGER PRIMARY KEY, awaiting_application INTEGER DEFAULT 0,
+          awaiting_member_search INTEGER DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS bot_users(
           user_id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT,
@@ -91,6 +93,9 @@ async def init_db():
           user_id INTEGER PRIMARY KEY, removed_at TEXT NOT NULL
         );
         """)
+        columns = await (await db.execute("PRAGMA table_info(sessions)")).fetchall()
+        if "awaiting_member_search" not in {row[1] for row in columns}:
+            await db.execute("ALTER TABLE sessions ADD COLUMN awaiting_member_search INTEGER DEFAULT 0")
         await db.commit()
 
 
@@ -142,6 +147,24 @@ async def set_waiting(user_id: int, waiting: bool):
 async def is_waiting(user_id: int) -> bool:
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("SELECT awaiting_application FROM sessions WHERE user_id=?", (user_id,))
+        row = await cur.fetchone()
+        await cur.close()
+    return bool(row and row[0])
+
+
+async def set_member_search(user_id: int, waiting: bool):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+        INSERT INTO sessions(user_id,awaiting_application,awaiting_member_search)
+        VALUES(?,0,?)
+        ON CONFLICT(user_id) DO UPDATE SET awaiting_member_search=excluded.awaiting_member_search
+        """, (user_id, int(waiting)))
+        await db.commit()
+
+
+async def is_member_searching(user_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT awaiting_member_search FROM sessions WHERE user_id=?", (user_id,))
         row = await cur.fetchone()
         await cur.close()
     return bool(row and row[0])
@@ -420,22 +443,12 @@ async def start_handler(message: Message):
     if not user:
         return
     await save_bot_user(message.bot, user)
-    if user.id == BOT_OWNER_ID:
+    if user.id in await reviewers(message.bot):
+        role = "BOT OWNER" if user.id == BOT_OWNER_ID else ("GROUP OWNER" if user.id == GROUP_OWNER_ID else "GROUP ADMIN")
         await message.answer(
-            "💜 <b>WELCOME BACK, FYTERGRAM BOT OWNER</b>\n\n"
-            "Your owner account is recognized. New applications are delivered to this chat "
-            "with green Accept and red Decline review buttons.\n\n"
-            "You can open the recorded member directory below. The public application menu "
-            "is hidden from your owner welcome.",
-            reply_markup=owner_menu(),
-        )
-    elif user.id == GROUP_OWNER_ID:
-        await message.answer(
-            "💜 <b>WELCOME BACK, FYTERGRAM GROUP OWNER</b>\n\n"
-            "Your group-owner account is recognized. New applications are delivered to this chat "
-            "with green Accept and red Decline review buttons.\n\n"
-            "You can open the recorded member directory below. The public application menu "
-            "is hidden from your owner welcome.",
+            f"💜 <b>WELCOME BACK, FYTERGRAM {role}</b>\n\n"
+            "Your reviewer access is active. You can review applications, open the directory, "
+            "and manage member directory records below.",
             reply_markup=owner_menu(),
         )
     else:
@@ -580,13 +593,18 @@ async def private_message_handler(message: Message, bot: Bot):
     if not user or user.is_bot:
         return
     await save_bot_user(bot, user)
-    if await is_waiting(user.id):
+    allowed = user.id in await reviewers(bot)
+    if allowed and await is_member_searching(user.id):
+        await set_member_search(user.id, False)
+        term = (message.text or "").strip()
+        if term:
+            await show_member_search(message, bot, term)
+        else:
+            await message.answer("Search cancelled.", reply_markup=owner_menu())
+    elif await is_waiting(user.id):
         await send_application(bot, message)
-    elif user.id in (BOT_OWNER_ID, GROUP_OWNER_ID):
-        await message.answer(
-            "Owner access is recognized. New applications will be delivered here with review buttons.",
-            reply_markup=owner_menu(),
-        )
+    elif allowed:
+        await message.answer("Reviewer access is recognized. Manage members and review applications below.", reply_markup=owner_menu())
     else:
         await message.answer("Use the buttons below to apply to Fytergram.", reply_markup=main_menu())
 
