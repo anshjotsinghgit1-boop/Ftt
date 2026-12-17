@@ -47,14 +47,14 @@ def name_of(user) -> str:
 def main_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📝 Send application to join Fytergram", callback_data="apply", style="primary")],
-        [InlineKeyboardButton(text="👥 Fytergram members", callback_data="poster", style="primary")],
+        [InlineKeyboardButton(text="FYTERS", callback_data="poster", style="primary", icon_custom_emoji_id="5294367118756684504")],
         [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about")],
     ])
 
 
 def owner_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="👥 Open member directory", callback_data="poster", style="primary")],
+        [InlineKeyboardButton(text="FYTERS", callback_data="poster", style="primary", icon_custom_emoji_id="5294367118756684504")],
         [InlineKeyboardButton(text="🛠 Manage members", callback_data="manage", style="primary")],
         [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about")],
     ])
@@ -629,17 +629,13 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         await query.answer("Preparing the member directory…")
         try:
             poster, page, total_pages, total_count = await member_poster(bot, page)
-            caption = (
-                "FYTERGRAM MEMBERS 💜\n"
-                f"Registered profiles: {total_count}\n"
-                "GROUP MEMBER = currently in group · LEFT GROUP = previously joined · BOT REGISTERED = started the bot only."
-            )
+            caption = "FYTERGRAM MEMBERS 💜"
             await query.message.answer_photo(
                 poster,
                 caption=caption,
                 parse_mode=None,
                 caption_entities=[
-                    MessageEntity(type=MessageEntityType.BOLD, offset=0, length=20),
+                    MessageEntity(type=MessageEntityType.BOLD, offset=0, length=17),
                     MessageEntity(
                         type=MessageEntityType.CUSTOM_EMOJI,
                         offset=18,
