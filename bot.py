@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import csv
 import html
 import io
 import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 import aiosqlite
 from aiogram import Bot, Dispatcher, F
@@ -17,465 +15,362 @@ from aiogram.enums import ChatMemberStatus, ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
-    BufferedInputFile,
-    CallbackQuery,
-    ChatMemberUpdated,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    Message,
+    BufferedInputFile, CallbackQuery, ChatMemberUpdated, InlineKeyboardButton,
+    InlineKeyboardMarkup, Message,
 )
 from dotenv import load_dotenv
+from PIL import Image, ImageDraw, ImageFont
 
 load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
-DB_PATH = Path(os.getenv("DB_PATH", "data/members.sqlite3"))
+DB_PATH = Path(os.getenv("DB_PATH", "data/fytergram.sqlite3"))
+GROUP_ID = int(os.getenv("GROUP_ID", "-1006078927572"))
+BOT_OWNER_ID = 8032922682
+GROUP_OWNER_ID = 7614288863
+GROUP_LINK = "https://t.me/+-CNcN1DQbc45NjFl"
 PAGE_SIZE = 8
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-)
-log = logging.getLogger("ftt")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+log = logging.getLogger("fytergram")
 
 
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def esc(value: Optional[str]) -> str:
+def esc(value: str | None) -> str:
     return html.escape(value or "", quote=True)
 
 
-def display_name(user) -> str:
-    name = " ".join(part for part in [user.first_name, user.last_name] if part)
-    return name or (f"@{user.username}" if user.username else str(user.id))
+def name_of(user) -> str:
+    return " ".join(x for x in (user.first_name, user.last_name) if x) or (
+        f"@{user.username}" if user.username else str(user.id)
+    )
 
 
-async def db_init() -> None:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS members (
-                chat_id INTEGER NOT NULL,
-                user_id INTEGER NOT NULL,
-                first_name TEXT NOT NULL DEFAULT '',
-                last_name TEXT NOT NULL DEFAULT '',
-                username TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT 'member',
-                joined_at TEXT,
-                first_seen TEXT NOT NULL,
-                last_seen TEXT NOT NULL,
-                PRIMARY KEY (chat_id, user_id)
-            )
-        """)
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS settings (
-                chat_id INTEGER PRIMARY KEY,
-                invite_link TEXT NOT NULL DEFAULT ''
-            )
-        """)
-        await db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_members_chat_seen ON members(chat_id, last_seen)"
-        )
-        await db.commit()
-
-
-async def save_member(chat_id: int, user, status: str = "member", joined: bool = False) -> None:
-    stamp = now_iso()
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute("""
-            INSERT INTO members (
-                chat_id, user_id, first_name, last_name, username,
-                status, joined_at, first_seen, last_seen
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(chat_id, user_id) DO UPDATE SET
-                first_name=excluded.first_name,
-                last_name=excluded.last_name,
-                username=excluded.username,
-                status=CASE
-                    WHEN members.status IN ('administrator', 'creator')
-                         AND excluded.status = 'member' THEN members.status
-                    ELSE excluded.status
-                END,
-                joined_at=CASE
-                    WHEN excluded.joined_at IS NOT NULL THEN excluded.joined_at
-                    ELSE members.joined_at
-                END,
-                last_seen=excluded.last_seen
-        """, (
-            chat_id, user.id, user.first_name or "", user.last_name or "",
-            user.username or "", status, stamp if joined else None, stamp, stamp,
-        ))
-        await db.commit()
-
-
-async def set_status(chat_id: int, user, status: str) -> None:
-    await save_member(chat_id, user, status=status, joined=status in {"member", "administrator", "creator"})
-
-
-async def get_invite_link(chat_id: int) -> str:
-    async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute("SELECT invite_link FROM settings WHERE chat_id=?", (chat_id,)) as cur:
-            row = await cur.fetchone()
-    return row[0] if row and row[0] else ""
-
-
-async def is_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
-    try:
-        member = await bot.get_chat_member(chat_id, user_id)
-        return member.status in {ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR}
-    except (TelegramBadRequest, TelegramForbiddenError):
-        return False
-
-
-async def group_link(bot: Bot, chat) -> str:
-    saved = await get_invite_link(chat.id)
-    if saved:
-        return saved
-    if getattr(chat, "invite_link", None):
-        return chat.invite_link
-    if chat.username:
-        return f"https://t.me/{chat.username}"
-    try:
-        link = await bot.create_chat_invite_link(chat.id, name="FTT welcome link")
-        return link.invite_link
-    except (TelegramBadRequest, TelegramForbiddenError):
-        return ""
-
-
-def menu_keyboard() -> InlineKeyboardMarkup:
+def main_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="👥 Members", callback_data="members:0"),
-            InlineKeyboardButton(text="🛡️ Admins", callback_data="admins"),
-        ],
-        [
-            InlineKeyboardButton(text="👑 Owner", callback_data="owner"),
-            InlineKeyboardButton(text="📊 Statistics", callback_data="stats"),
-        ],
-        [InlineKeyboardButton(text="🔗 Group link", callback_data="link")],
+        [InlineKeyboardButton(text="📝 Send application to join Fytergram", callback_data="apply")],
+        [InlineKeyboardButton(text="👥 Fytergram members", callback_data="poster")],
+        [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about")],
     ])
 
 
-def members_keyboard(page: int, pages: int) -> InlineKeyboardMarkup:
-    nav = []
-    if page > 0:
-        nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"members:{page-1}"))
-    if page + 1 < pages:
-        nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"members:{page+1}"))
-    rows = [nav] if nav else []
-    rows.append([InlineKeyboardButton(text="🏠 Main menu", callback_data="home")])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+def review_keyboard(app_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Accept", callback_data=f"review:yes:{app_id}"),
+        InlineKeyboardButton(text="❌ Decline", callback_data=f"review:no:{app_id}"),
+    ]])
 
 
-async def known_members(chat_id: int, page: int):
+async def init_db():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute(
-            "SELECT COUNT(*) FROM members WHERE chat_id=? AND status != 'left'",
-            (chat_id,),
-        ) as cur:
-            total = (await cur.fetchone())[0]
-        async with db.execute("""
-            SELECT user_id, first_name, last_name, username, status
-            FROM members WHERE chat_id=? AND status != 'left'
-            ORDER BY last_seen DESC LIMIT ? OFFSET ?
-        """, (chat_id, PAGE_SIZE, page * PAGE_SIZE)) as cur:
-            rows = await cur.fetchall()
-    return total, rows
+        await db.executescript("""
+        CREATE TABLE IF NOT EXISTS members(
+          user_id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT,
+          username TEXT, status TEXT DEFAULT 'member', last_seen TEXT
+        );
+        CREATE TABLE IF NOT EXISTS applications(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+          applicant_name TEXT NOT NULL, username TEXT, message TEXT,
+          photo_file_id TEXT, status TEXT DEFAULT 'pending',
+          created_at TEXT NOT NULL, reviewer_id INTEGER, reviewed_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS sessions(
+          user_id INTEGER PRIMARY KEY, awaiting_application INTEGER DEFAULT 0
+        );
+        """)
+        await db.commit()
 
 
-async def render_members(chat_id: int, page: int) -> tuple[str, InlineKeyboardMarkup]:
-    total, rows = await known_members(chat_id, page)
-    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
-    page = max(0, min(page, pages - 1))
-    if not rows:
-        body = (
-            "👥 <b>Member directory</b>\n\n"
-            "No members have been recorded yet. The directory fills as people join "
-            "or interact after the bot is added."
-        )
-    else:
-        lines = []
-        for index, (user_id, first, last, username, status) in enumerate(rows, page * PAGE_SIZE + 1):
-            name = esc(" ".join(x for x in [first, last] if x) or "Unknown")
-            handle = f" (@{esc(username)})" if username else ""
-            role = " · 🛡️ Admin" if status == "administrator" else ""
-            lines.append(f"<b>{index}.</b> {name}{handle}{role}\n<code>{user_id}</code>")
-        body = (
-            "👥 <b>Member directory</b>\n"
-            f"<i>{total} recorded members · Page {page+1}/{pages}</i>\n\n"
-            + "\n\n".join(lines)
-        )
-    return body, members_keyboard(page, pages)
-
-
-async def admins_text(bot: Bot, chat_id: int) -> str:
-    admins = await bot.get_chat_administrators(chat_id)
-    lines = ["🛡️ <b>Group administrators</b>\n"]
-    for admin in admins:
-        user = admin.user
-        role = "👑 Owner" if admin.status == ChatMemberStatus.CREATOR else "🛡️ Admin"
-        handle = f" · @{esc(user.username)}" if user.username else ""
-        lines.append(f"{role}: <a href=\"tg://user?id={user.id}\">{esc(display_name(user))}</a>{handle}")
-    return "\n".join(lines)
-
-
-async def owner_text(bot: Bot, chat_id: int) -> str:
-    admins = await bot.get_chat_administrators(chat_id)
-    for admin in admins:
-        if admin.status == ChatMemberStatus.CREATOR:
-            user = admin.user
-            return (
-                "👑 <b>Group owner</b>\n\n"
-                f"<a href=\"tg://user?id={user.id}\">{esc(display_name(user))}</a>\n"
-                f"ID: <code>{user.id}</code>"
-            )
-    return "👑 Telegram did not return the group owner."
-
-
-async def stats_text(bot: Bot, chat_id: int) -> str:
-    chat = await bot.get_chat(chat_id)
-    try:
-        live_count = await bot.get_chat_member_count(chat_id)
-    except (TelegramBadRequest, TelegramForbiddenError):
-        live_count = None
+async def save_member(user, status="member"):
     async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute(
-            "SELECT COUNT(*) FROM members WHERE chat_id=? AND status != 'left'", (chat_id,)
-        ) as cur:
-            recorded = (await cur.fetchone())[0]
-    live = str(live_count) if live_count is not None else "Unavailable"
-    return (
-        f"📊 <b>{esc(chat.title or 'Group')} statistics</b>\n\n"
-        f"👥 Live group members: <b>{live}</b>\n"
-        f"🗂️ Recorded directory: <b>{recorded}</b>\n"
-        "<i>The recorded directory may be smaller because Telegram does not expose "
-        "a complete historical member list to bots.</i>"
-    )
+        await db.execute("""
+        INSERT INTO members(user_id,first_name,last_name,username,status,last_seen)
+        VALUES(?,?,?,?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          first_name=excluded.first_name,last_name=excluded.last_name,
+          username=excluded.username,status=excluded.status,last_seen=excluded.last_seen
+        """, (user.id, user.first_name or "", user.last_name or "", user.username or "",
+              status, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+        await db.commit()
 
 
-async def welcome_message(bot: Bot, chat, user) -> None:
-    link = await group_link(bot, chat)
-    link_line = f'\n\n🔗 <a href="{esc(link)}">Open group invitation</a>' if link else ""
-    text = (
-        "╭━━━ 🎉 <b>NEW MEMBER</b> ━━━╮\n"
-        f"│ Welcome, <a href=\"tg://user?id={user.id}\">{esc(display_name(user))}</a>!\n"
-        f"│ You are now part of <b>{esc(chat.title or 'our group')}</b>.\n"
-        "╰━━━━━━━━━━━━━━━━━━╯\n"
-        f"🆔 Member ID: <code>{user.id}</code>"
-        f"{link_line}\n\n"
-        "Explore the group using the buttons below. ✨"
-    )
+async def set_waiting(user_id: int, waiting: bool):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+        INSERT INTO sessions(user_id,awaiting_application) VALUES(?,?)
+        ON CONFLICT(user_id) DO UPDATE SET awaiting_application=excluded.awaiting_application
+        """, (user_id, int(waiting)))
+        await db.commit()
+
+
+async def is_waiting(user_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT awaiting_application FROM sessions WHERE user_id=?", (user_id,))
+        row = await cur.fetchone()
+        await cur.close()
+    return bool(row and row[0])
+
+
+async def reviewers(bot: Bot) -> set[int]:
+    ids = {BOT_OWNER_ID, GROUP_OWNER_ID}
     try:
-        await bot.send_message(chat.id, text, reply_markup=menu_keyboard(), disable_web_page_preview=True)
+        admins = await bot.get_chat_administrators(GROUP_ID)
+        ids.update(a.user.id for a in admins)
     except (TelegramBadRequest, TelegramForbiddenError) as exc:
-        log.warning("Could not send welcome in %s: %s", chat.id, exc)
+        log.warning("Could not fetch Fytergram admins: %s", exc)
+    return ids
 
 
-async def require_group(message: Message) -> bool:
-    if message.chat.type not in {"group", "supergroup"}:
-        await message.answer("Please use this command inside a group.")
-        return False
-    return True
-
-
-async def start_handler(message: Message, bot: Bot) -> None:
-    if message.chat.type in {"group", "supergroup"}:
+async def send_application(bot: Bot, message: Message):
+    user = message.from_user
+    if not user:
+        return
+    if not (message.text or message.caption or message.photo):
+        await message.answer("Please send one text message, or one photo with a caption, as your application.")
+        return
+    text = message.text or message.caption or "(No written message)"
+    photo_id = message.photo[-1].file_id if message.photo else None
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+          INSERT INTO applications(user_id,applicant_name,username,message,photo_file_id,created_at)
+          VALUES(?,?,?,?,?,?)
+        """, (user.id, name_of(user), user.username or "", text,
+              photo_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+        app_id = cur.lastrowid
+        await db.commit()
+    await set_waiting(user.id, False)
+    card = (
+        "📨 <b>NEW FYTERGRAM APPLICATION</b>\n\n"
+        f"👤 Applicant: <a href=\"tg://user?id={user.id}\">{esc(name_of(user))}</a>\n"
+        f"🆔 User ID: <code>{user.id}</code>\n"
+        f"🔗 Username: @{esc(user.username) if user.username else 'not set'}\n\n"
+        f"💬 <b>Application message</b>\n{esc(text)}\n\n"
+        f"Application: <code>#{app_id}</code>"
+    )
+    delivered = 0
+    for reviewer_id in await reviewers(bot):
+        try:
+            if photo_id:
+                await bot.send_photo(reviewer_id, photo_id, caption=card, reply_markup=review_keyboard(app_id), parse_mode=ParseMode.HTML)
+            else:
+                await bot.send_message(reviewer_id, card, reply_markup=review_keyboard(app_id))
+            delivered += 1
+        except (TelegramForbiddenError, TelegramBadRequest) as exc:
+            log.info("Reviewer %s has not opened the bot or cannot receive DMs: %s", reviewer_id, exc)
+    if delivered:
         await message.answer(
-            "✨ <b>FTT Group Manager</b>\nChoose what you want to view:",
-            reply_markup=menu_keyboard(),
+            "✅ <b>Your application has been submitted.</b>\n\n"
+            "Fytergram reviewers have been notified. You will receive a message when a decision is made.",
+            reply_markup=main_menu(),
         )
     else:
         await message.answer(
-            "✨ <b>FTT Group Manager</b>\n\n"
-            "Add me to your group and promote me to administrator for reliable welcome "
-            "messages and join tracking.\n\nUse /help to see commands."
+            "Your application was saved, but no reviewer could be reached. "
+            "The owner and admins must open this bot and press /start once."
         )
 
 
-async def help_handler(message: Message) -> None:
-    await message.answer(
-        "✨ <b>FTT commands</b>\n\n"
-        "/welcome — show the welcome menu\n"
-        "/members — browse recorded members\n"
-        "/admins — current administrators\n"
-        "/owner — group owner\n"
-        "/stats — group statistics\n"
-        "/setlink URL — save the invitation link (admins)\n"
-        "/export — download recorded members as CSV (admins)\n"
-        "/help — this message"
-    )
-
-
-async def welcome_handler(message: Message) -> None:
-    if await require_group(message):
-        await message.answer(
-            "🎉 <b>Welcome menu preview</b>\nNew members receive a welcome message with this menu.",
-            reply_markup=menu_keyboard(),
-        )
-
-
-async def members_handler(message: Message) -> None:
-    if await require_group(message):
-        text, markup = await render_members(message.chat.id, 0)
-        await message.answer(text, reply_markup=markup)
-
-
-async def admins_handler(message: Message, bot: Bot) -> None:
-    if await require_group(message):
-        try:
-            await message.answer(await admins_text(bot, message.chat.id))
-        except (TelegramBadRequest, TelegramForbiddenError):
-            await message.answer("I need permission to view group administrators.")
-
-
-async def owner_handler(message: Message, bot: Bot) -> None:
-    if await require_group(message):
-        try:
-            await message.answer(await owner_text(bot, message.chat.id))
-        except (TelegramBadRequest, TelegramForbiddenError):
-            await message.answer("I could not retrieve the group owner.")
-
-
-async def stats_handler(message: Message, bot: Bot) -> None:
-    if await require_group(message):
-        await message.answer(await stats_text(bot, message.chat.id))
-
-
-async def setlink_handler(message: Message, bot: Bot) -> None:
-    if not await require_group(message):
-        return
-    if not message.from_user or not await is_admin(bot, message.chat.id, message.from_user.id):
-        await message.reply("⛔ Only group administrators can change the invitation link.")
-        return
-    parts = (message.text or "").split(maxsplit=1)
-    if len(parts) != 2 or not parts[1].startswith(("https://t.me/", "http://t.me/")):
-        await message.reply("Usage: <code>/setlink https://t.me/your_group</code>")
+async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_id: int):
+    reviewer = query.from_user.id
+    allowed = await reviewers(bot)
+    if reviewer not in allowed:
+        await query.answer("Only Fytergram reviewers can decide applications.", show_alert=True)
         return
     async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT user_id,applicant_name,status FROM applications WHERE id=?", (app_id,)
+        )
+        row = await cur.fetchone()
+        await cur.close()
+        if not row:
+            await query.answer("Application not found.", show_alert=True)
+            return
+        user_id, applicant_name, status = row
+        if status != "pending":
+            await query.answer(f"This application was already {status}.", show_alert=True)
+            return
+        new_status = "accepted" if decision == "yes" else "declined"
         await db.execute(
-            "INSERT INTO settings(chat_id, invite_link) VALUES(?, ?) "
-            "ON CONFLICT(chat_id) DO UPDATE SET invite_link=excluded.invite_link",
-            (message.chat.id, parts[1].strip()),
+            "UPDATE applications SET status=?,reviewer_id=?,reviewed_at=? WHERE id=? AND status='pending'",
+            (new_status, reviewer, datetime.now(timezone.utc).isoformat(timespec="seconds"), app_id),
         )
         await db.commit()
-    await message.reply("✅ Group invitation link saved.")
+    try:
+        if decision == "yes":
+            await bot.send_message(
+                user_id,
+                "🎉 <b>Your Fytergram application has been accepted!</b>\n\n"
+                f"Join the community here: {GROUP_LINK}",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="🚀 Join Fytergram", url=GROUP_LINK)
+                ]]),
+            )
+        else:
+            await bot.send_message(
+                user_id,
+                "Thank you for applying to Fytergram. Unfortunately, your application was not accepted this time."
+            )
+    except (TelegramForbiddenError, TelegramBadRequest):
+        pass
+    try:
+        if query.message:
+            await query.message.edit_reply_markup(reply_markup=None)
+    except TelegramBadRequest:
+        pass
+    await query.answer("Decision saved.")
+    if query.message:
+        await query.message.answer(
+            f"Application #{app_id} for {esc(applicant_name)}: <b>{new_status.upper()}</b> "
+            f"by <code>{reviewer}</code>."
+        )
 
 
-async def export_handler(message: Message, bot: Bot) -> None:
-    if not await require_group(message):
-        return
-    if not message.from_user or not await is_admin(bot, message.chat.id, message.from_user.id):
-        await message.reply("⛔ Only group administrators can export the member directory.")
-        return
+async def member_poster(bot: Bot) -> BufferedInputFile:
     async with aiosqlite.connect(DB_PATH) as db:
-        async with db.execute("""
-            SELECT user_id, first_name, last_name, username, status, joined_at, first_seen, last_seen
-            FROM members WHERE chat_id=? ORDER BY first_seen
-        """, (message.chat.id,)) as cur:
-            rows = await cur.fetchall()
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(["user_id", "first_name", "last_name", "username", "status", "joined_at", "first_seen", "last_seen"])
-    writer.writerows(rows)
-    data = output.getvalue().encode("utf-8-sig")
-    await message.answer_document(
-        BufferedInputFile(data, filename=f"ftt_members_{message.chat.id}.csv"),
-        caption=f"📁 Recorded member directory · {len(rows)} entries",
+        cur = await db.execute("""
+          SELECT user_id,first_name,last_name,username FROM members
+          WHERE status != 'left' ORDER BY first_name COLLATE NOCASE LIMIT 48
+        """)
+        members = await cur.fetchall()
+        await cur.close()
+    width, card_w, card_h, gap = 1200, 260, 230, 22
+    cols = 4
+    rows = max(1, (len(members) + cols - 1) // cols)
+    height = 260 + rows * (card_h + gap) + 70
+    canvas = Image.new("RGB", (width, height), "#100d25")
+    draw = ImageDraw.Draw(canvas)
+    try:
+        title_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 58)
+        name_font = ImageFont.truetype("DejaVuSans.ttf", 22)
+        small_font = ImageFont.truetype("DejaVuSans.ttf", 16)
+    except OSError:
+        title_font, name_font, small_font = ImageFont.load_default(), ImageFont.load_default(), ImageFont.load_default()
+    draw.text((width // 2, 58), "FYTERGRAM", font=title_font, fill="#ffffff", anchor="mm")
+    draw.text((width // 2, 132), f"COMMUNITY MEMBERS  •  {len(members)} RECORDED", font=small_font, fill="#b9a9ff", anchor="mm")
+    if not members:
+        draw.text((width // 2, 260), "Member directory is building as members join or interact.", font=name_font, fill="#ffffff", anchor="mm")
+    for i, (uid, first, last, username) in enumerate(members):
+        x = 35 + (i % cols) * (card_w + 18)
+        y = 190 + (i // cols) * (card_h + gap)
+        draw.rounded_rectangle((x, y, x + card_w, y + card_h), radius=22, fill="#211a42", outline="#51418a", width=2)
+        avatar = None
+        try:
+            photos = await bot.get_user_profile_photos(uid, limit=1)
+            if photos.total_count:
+                file = await bot.get_file(photos.photos[0][-1].file_id)
+                raw = io.BytesIO()
+                await bot.download_file(file.file_path, raw)
+                raw.seek(0)
+                avatar = Image.open(raw).convert("RGB").resize((112, 112))
+        except Exception:
+            avatar = None
+        if avatar:
+            mask = Image.new("L", (112, 112), 0)
+            ImageDraw.Draw(mask).ellipse((0, 0, 112, 112), fill=255)
+            canvas.paste(avatar, (x + 74, y + 18), mask)
+        else:
+            draw.ellipse((x + 74, y + 18, x + 186, y + 130), fill="#55438e")
+            initials = "".join(part[0] for part in (first + " " + last).split() if part)[:2].upper() or "?"
+            draw.text((x + 130, y + 74), initials, font=name_font, fill="#ffffff", anchor="mm")
+        full = " ".join(v for v in (first, last) if v) or (f"@{username}" if username else str(uid))
+        draw.text((x + card_w // 2, y + 157), full[:22], font=name_font, fill="#ffffff", anchor="mm")
+        draw.text((x + card_w // 2, y + 194), f"@{username}" if username else f"ID {uid}", font=small_font, fill="#b9a9ff", anchor="mm")
+    out = io.BytesIO()
+    canvas.save(out, format="PNG", optimize=True)
+    return BufferedInputFile(out.getvalue(), filename="fytergram_members.png")
+
+
+async def start_handler(message: Message):
+    await message.answer(
+        "💜 <b>WELCOME TO FYTERGRAM</b>\n\n"
+        "A community built around its members. Use the buttons below to apply or explore.",
+        reply_markup=main_menu(),
     )
 
 
-async def message_tracker(message: Message) -> None:
-    if message.chat.type not in {"group", "supergroup"} or not message.from_user:
+async def group_start(message: Message):
+    await message.answer(
+        "💜 <b>FYTERGRAM</b>\nChoose an option:",
+        reply_markup=main_menu(),
+    )
+
+
+async def callback_handler(query: CallbackQuery, bot: Bot):
+    data = query.data or ""
+    if data == "apply":
+        await set_waiting(query.from_user.id, True)
+        await query.message.answer(
+            "📝 <b>Send your Fytergram application now.</b>\n\n"
+            "Send one message explaining why you would like to join. "
+            "You may send text, or one photo with a caption.\n\n"
+            "Your message will be shared with the Fytergram owner and current admins."
+        )
+        await query.answer()
+    elif data == "poster":
+        await query.answer("Preparing the member poster…")
+        try:
+            poster = await member_poster(bot)
+            await query.message.answer_photo(poster, caption="💜 <b>FYTERGRAM — OUR MEMBERS</b>\nRecorded community members.")
+        except Exception:
+            log.exception("Member poster failed")
+            await query.message.answer("Could not create the member poster right now.")
+    elif data == "about":
+        await query.answer()
+        await query.message.answer(
+            "💜 <b>About Fytergram</b>\n\n"
+            "Tap <b>Send application</b> to apply. The group owner and current administrators review applications."
+        )
+    elif data.startswith("review:"):
+        _, decision, raw_id = data.split(":")
+        await application_review(query, bot, decision, int(raw_id))
+    else:
+        await query.answer("Unknown action.", show_alert=True)
+
+
+async def track_group_message(message: Message):
+    if message.chat.id != GROUP_ID or not message.from_user or message.from_user.is_bot:
         return
-    user = message.from_user
-    if user.is_bot:
+    await save_member(message.from_user)
+
+
+async def chat_member_handler(event: ChatMemberUpdated):
+    if event.chat.id != GROUP_ID:
         return
-    await save_member(message.chat.id, user, status="member")
-
-
-async def new_members_handler(message: Message, bot: Bot) -> None:
-    for user in message.new_chat_members or []:
-        if user.is_bot:
-            continue
-        await save_member(message.chat.id, user, status="member", joined=True)
-        await welcome_message(bot, message.chat, user)
-
-
-async def chat_member_handler(event: ChatMemberUpdated, bot: Bot) -> None:
     user = event.new_chat_member.user
     if user.is_bot:
         return
     status = event.new_chat_member.status
-    if status in {ChatMemberStatus.MEMBER, ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR}:
-        await set_status(event.chat.id, user, status.value, )
-        if event.old_chat_member.status in {ChatMemberStatus.LEFT, ChatMemberStatus.KICKED}:
-            await welcome_message(bot, event.chat, user)
-    elif status in {ChatMemberStatus.LEFT, ChatMemberStatus.KICKED}:
-        await set_status(event.chat.id, user, "left")
+    await save_member(user, status.value)
 
 
-async def callback_handler(query: CallbackQuery, bot: Bot) -> None:
-    if not query.message or query.message.chat.type not in {"group", "supergroup"}:
-        await query.answer("Open this menu inside a group.", show_alert=True)
+async def private_message_handler(message: Message, bot: Bot):
+    user = message.from_user
+    if not user or user.is_bot:
         return
-    chat_id = query.message.chat.id
-    data = query.data or ""
-    try:
-        if data.startswith("members:"):
-            page = int(data.split(":", 1)[1])
-            text, markup = await render_members(chat_id, page)
-        elif data == "admins":
-            text, markup = await admins_text(bot, chat_id), menu_keyboard()
-        elif data == "owner":
-            text, markup = await owner_text(bot, chat_id), menu_keyboard()
-        elif data == "stats":
-            text, markup = await stats_text(bot, chat_id), menu_keyboard()
-        elif data == "link":
-            link = await group_link(bot, query.message.chat)
-            text = f'🔗 <b>Group invitation</b>\n\n<a href="{esc(link)}">Open group link</a>' if link else "No invitation link is available. An admin can set one with /setlink."
-            markup = menu_keyboard()
-        else:
-            text = "✨ <b>FTT Group Manager</b>\nChoose what you want to view:"
-            markup = menu_keyboard()
-        await query.message.edit_text(text, reply_markup=markup, disable_web_page_preview=True)
-        await query.answer()
-    except (TelegramBadRequest, TelegramForbiddenError, ValueError) as exc:
-        log.warning("Callback failed: %s", exc)
-        await query.answer("Could not load this section.", show_alert=True)
+    if await is_waiting(user.id):
+        await send_application(bot, message)
+    else:
+        await message.answer("Use the buttons below to apply to Fytergram.", reply_markup=main_menu())
 
 
-async def main() -> None:
+async def main():
     if not TOKEN:
-        raise RuntimeError("BOT_TOKEN is missing. Add it to your .env file.")
-    await db_init()
+        raise RuntimeError("BOT_TOKEN is missing. Add it to .env.")
+    await init_db()
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
-
-    dp.message.register(start_handler, CommandStart())
-    dp.message.register(help_handler, Command("help"))
-    dp.message.register(welcome_handler, Command("welcome"))
-    dp.message.register(members_handler, Command("members"))
-    dp.message.register(admins_handler, Command("admins"))
-    dp.message.register(owner_handler, Command("owner"))
-    dp.message.register(stats_handler, Command("stats"))
-    dp.message.register(setlink_handler, Command("setlink"))
-    dp.message.register(export_handler, Command("export"))
+    dp.message.register(start_handler, CommandStart(), F.chat.type == "private")
+    dp.message.register(group_start, CommandStart())
+    dp.message.register(track_group_message, F.chat.id == GROUP_ID)
+    dp.message.register(private_message_handler, F.chat.type == "private")
     dp.chat_member.register(chat_member_handler)
     dp.callback_query.register(callback_handler)
-    dp.message.register(message_tracker, F.chat.type.in_({"group", "supergroup"}))
-
-    await bot.delete_webhook(drop_pending_updates=True)
+    await bot.delete_webhook(drop_pending_updates=False)
     me = await bot.get_me()
-    log.info("Starting @%s", me.username)
-    await dp.start_polling(
-        bot,
-        allowed_updates=dp.resolve_used_update_types(),
-    )
+    log.info("Starting @%s for Fytergram", me.username)
+    await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
 
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
     except (KeyboardInterrupt, SystemExit):
-        log.info("Bot stopped.")
+        log.info("Fytergram bot stopped.")
