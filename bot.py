@@ -16,8 +16,9 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BufferedInputFile, CallbackQuery, ChatMemberUpdated, InlineKeyboardButton,
-    InlineKeyboardMarkup, Message, ChatJoinRequest,
+    InlineKeyboardMarkup, Message, ChatJoinRequest, MessageEntity,
 )
+from aiogram.enums import MessageEntityType
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont
 
@@ -629,12 +630,23 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         try:
             poster, page, total_pages, total_count = await member_poster(bot, page)
             caption = (
-                "💜 <b>FYTERGRAM — COMMUNITY DIRECTORY</b>\n"
-                f"Registered profiles: <b>{total_count}</b>\n"
+                "FYTERGRAM MEMBERS 💜\\n"
+                f"Registered profiles: {total_count}\\n"
                 "GROUP MEMBER = currently in group · LEFT GROUP = previously joined · BOT REGISTERED = started the bot only."
             )
             await query.message.answer_photo(
-                poster, caption=caption,
+                poster,
+                caption=caption,
+                parse_mode=None,
+                caption_entities=[
+                    MessageEntity(type=MessageEntityType.BOLD, offset=0, length=20),
+                    MessageEntity(
+                        type=MessageEntityType.CUSTOM_EMOJI,
+                        offset=18,
+                        length=2,
+                        custom_emoji_id="6084656159376018904",
+                    ),
+                ],
                 reply_markup=poster_navigation(page, total_pages),
             )
         except Exception:
