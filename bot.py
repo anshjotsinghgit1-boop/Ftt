@@ -438,6 +438,148 @@ async def member_poster(bot: Bot, page: int = 0):
     canvas.save(out, format="PNG", optimize=True)
     return BufferedInputFile(out.getvalue(), filename=f"fytergram_members_{page+1}.png"), page, total_pages, total_count
 
+
+def manage_menu_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📋 Browse directory", callback_data="manage", style="success")],
+        [InlineKeyboardButton(text="🔎 Search member", callback_data="manage:search", style="primary")],
+        [InlineKeyboardButton(text="♻️ Restore excluded member", callback_data="manage:excluded", style="primary")],
+        [InlineKeyboardButton(text="✖️ Close", callback_data="manage:cancelled", style="secondary")],
+    ])
+
+
+async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: bool = False):
+    async with aiosqlite.connect(DB_PATH) as db:
+        if excluded:
+            cur = await db.execute("""
+                SELECT d.user_id, COALESCE(b.first_name,m.first_name,''), COALESCE(b.last_name,m.last_name,''),
+                       COALESCE(b.username,m.username,'')
+                FROM directory_exclusions d
+                LEFT JOIN bot_users b ON b.user_id=d.user_id
+                LEFT JOIN members m ON m.user_id=d.user_id
+                ORDER BY d.removed_at DESC
+            """)
+        else:
+            cur = await db.execute("""
+                SELECT user_id,first_name,last_name,username FROM (
+                    SELECT m.user_id,COALESCE(NULLIF(b.first_name,''),m.first_name) first_name,
+                           COALESCE(NULLIF(b.last_name,''),m.last_name) last_name,
+                           COALESCE(NULLIF(b.username,''),m.username) username,
+                           COALESCE(b.last_updated,m.last_seen,'') sort_time
+                    FROM members m LEFT JOIN bot_users b ON b.user_id=m.user_id
+                    WHERE m.user_id NOT IN (SELECT user_id FROM directory_exclusions)
+                    UNION ALL
+                    SELECT b.user_id,b.first_name,b.last_name,b.username,b.last_updated
+                    FROM bot_users b LEFT JOIN members m ON m.user_id=b.user_id
+                    WHERE m.user_id IS NULL AND b.user_id NOT IN (SELECT user_id FROM directory_exclusions)
+                ) ORDER BY sort_time DESC, first_name COLLATE NOCASE
+            """)
+        rows = await cur.fetchall()
+        await cur.close()
+    page_size = 8
+    total = len(rows)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = max(0, min(page, pages - 1))
+    shown = rows[page * page_size:(page + 1) * page_size]
+    buttons = []
+    for offset, (uid, first, last, username) in enumerate(shown, start=page * page_size + 1):
+        display = " ".join(x for x in (first, last) if x) or (f"@{username}" if username else str(uid))
+        if len(display) > 30:
+            display = display[:27] + "..."
+        action = "restore" if excluded else "select"
+        buttons.append([InlineKeyboardButton(text=f"{offset}. {display}", callback_data=f"manage:{action}:{uid}", style="success" if excluded else "primary")])
+    if pages > 1:
+        nav = []
+        if page:
+            nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"manage:page:{page-1}", style="primary"))
+        nav.append(InlineKeyboardButton(text=f"{page+1}/{pages}", callback_data="manage:cancelled"))
+        if page + 1 < pages:
+            nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"manage:page:{page+1}", style="primary"))
+        buttons.append(nav)
+    if excluded:
+        title = f"♻️ <b>Excluded members</b> — {total} total\nTap a member to restore them."
+        buttons.append([InlineKeyboardButton(text="↩️ Back", callback_data="manage", style="primary")])
+    else:
+        title = f"🛠 <b>Manage Members</b> — {total} listed\nNumbers are continuous across pages. Select a member to manage."
+        buttons.extend([
+            [InlineKeyboardButton(text="🔎 Search", callback_data="manage:search", style="primary")],
+            [InlineKeyboardButton(text="♻️ Restore excluded", callback_data="manage:excluded", style="success")],
+        ])
+    if not shown:
+        title += "\n\nNo members found."
+    buttons.append([InlineKeyboardButton(text="✖️ Close", callback_data="manage:cancelled", style="secondary")])
+    await message.answer(title, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+
+
+async def show_member_actions(message: Message, bot: Bot, uid: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+            SELECT COALESCE(b.first_name,m.first_name,''),COALESCE(b.last_name,m.last_name,''),
+                   COALESCE(b.username,m.username,'')
+            FROM (SELECT ? AS user_id) x
+            LEFT JOIN bot_users b ON b.user_id=x.user_id
+            LEFT JOIN members m ON m.user_id=x.user_id
+        """, (uid,))
+        row = await cur.fetchone()
+        await cur.close()
+        cur = await db.execute("SELECT 1 FROM directory_exclusions WHERE user_id=?", (uid,))
+        excluded = await cur.fetchone()
+        await cur.close()
+    name = " ".join(x for x in (row[0], row[1]) if x) if row else ""
+    if not name and row and row[2]:
+        name = "@" + row[2]
+    name = name or str(uid)
+    group_state = await group_membership_label(bot, uid)
+    if excluded:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="♻️ Restore to Directory", callback_data=f"manage:restore:{uid}", style="success")],
+            [InlineKeyboardButton(text="↩️ Back", callback_data="manage", style="primary")],
+        ])
+    else:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🗑 Remove from Directory", callback_data=f"manage:remove:{uid}", style="danger")],
+            [InlineKeyboardButton(text="↩️ Back", callback_data="manage", style="primary")],
+        ])
+    await message.answer(
+        f"👤 <b>{esc(name)}</b>\n🆔 <code>{uid}</code>\n{esc(group_state)}\n\n"
+        "Directory removal does not remove the person from the Telegram group.",
+        reply_markup=kb,
+    )
+
+
+async def show_member_search(message: Message, bot: Bot, term: str):
+    like = f"%{term.lstrip('@')}%"
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+            SELECT x.user_id,COALESCE(NULLIF(b.first_name,''),m.first_name,''),
+                   COALESCE(NULLIF(b.last_name,''),m.last_name,''),
+                   COALESCE(NULLIF(b.username,''),m.username,''),
+                   CASE WHEN d.user_id IS NULL THEN 0 ELSE 1 END
+            FROM (
+                SELECT user_id FROM members UNION SELECT user_id FROM bot_users
+                UNION SELECT user_id FROM directory_exclusions
+            ) x
+            LEFT JOIN bot_users b ON b.user_id=x.user_id
+            LEFT JOIN members m ON m.user_id=x.user_id
+            LEFT JOIN directory_exclusions d ON d.user_id=x.user_id
+            WHERE CAST(x.user_id AS TEXT)=?
+               OR b.first_name LIKE ? OR b.last_name LIKE ? OR b.username LIKE ?
+               OR m.first_name LIKE ? OR m.last_name LIKE ? OR m.username LIKE ?
+            ORDER BY b.last_updated DESC LIMIT 20
+        """, (term, like, like, like, like, like, like))
+        rows = await cur.fetchall()
+        await cur.close()
+    buttons = []
+    for uid, first, last, username, excluded in rows:
+        display = " ".join(x for x in (first, last) if x) or (f"@{username}" if username else str(uid))
+        action = "restore" if excluded else "select"
+        buttons.append([InlineKeyboardButton(text=("♻️ " if excluded else "👤 ") + display[:40], callback_data=f"manage:{action}:{uid}", style="success" if excluded else "primary")])
+    buttons.append([InlineKeyboardButton(text="↩️ Back", callback_data="manage", style="primary")])
+    await message.answer(
+        f"🔎 <b>Search results</b> for <code>{esc(term)}</code>\nFound: {len(rows)} (maximum 20 shown).",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+    )
+
 async def start_handler(message: Message):
     user = message.from_user
     if not user:
@@ -498,6 +640,90 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         except Exception:
             log.exception("Member poster failed")
             await query.message.answer("Could not create the member poster right now.")
+    elif data == "manage" or data.startswith("manage:"):
+        if query.from_user.id not in await reviewers(bot):
+            await query.answer("Only the bot owner and current group admins can manage members.", show_alert=True)
+            return
+        if data == "manage:search":
+            await set_member_search(query.from_user.id, True)
+            await query.answer()
+            await query.message.answer("🔎 Send a member's name, @username, or numeric Telegram ID.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="manage:cancel", style="danger")]]))
+            return
+        if data == "manage:cancel":
+            await set_member_search(query.from_user.id, False)
+            await query.answer("Search cancelled.")
+            await query.message.answer("Member management", reply_markup=manage_menu_keyboard())
+            return
+        if data == "manage:cancelled":
+            await query.answer("Closed.")
+            return
+        if data == "manage:excluded":
+            await query.answer()
+            await show_manage_list(query.message, bot, 0, excluded=True)
+            return
+        page = int(data.rsplit(":", 1)[1]) if data.startswith("manage:page:") else 0
+        await query.answer()
+        await show_manage_list(query.message, bot, page)
+    elif data.startswith("manage:select:"):
+        if query.from_user.id not in await reviewers(bot):
+            await query.answer("Not authorized.", show_alert=True)
+            return
+        await query.answer()
+        await show_member_actions(query.message, bot, int(data.rsplit(":", 1)[1]))
+    elif data.startswith("manage:remove:"):
+        if query.from_user.id not in await reviewers(bot):
+            await query.answer("Not authorized.", show_alert=True)
+            return
+        uid = int(data.rsplit(":", 1)[1])
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute("INSERT OR REPLACE INTO directory_exclusions(user_id,removed_at) VALUES(?,?)", (uid, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+            await db.commit()
+        await query.answer("Removed from directory.")
+        await query.message.answer(f"✅ User <code>{uid}</code> hidden from the directory. Group membership is unchanged.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🚫 Remove from Group", callback_data=f"manage:groupask:{uid}", style="danger")],
+            [InlineKeyboardButton(text="↩️ Back to Manage Members", callback_data="manage", style="primary")],
+            [InlineKeyboardButton(text="Cancel", callback_data="manage:cancelled", style="secondary")],
+        ]))
+    elif data.startswith("manage:restore:"):
+        if query.from_user.id not in await reviewers(bot):
+            await query.answer("Not authorized.", show_alert=True)
+            return
+        uid = int(data.rsplit(":", 1)[1])
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute("DELETE FROM directory_exclusions WHERE user_id=?", (uid,))
+            await db.commit()
+        await query.answer("Member restored.")
+        await query.message.answer(f"✅ User <code>{uid}</code> is visible in the directory again.", reply_markup=manage_menu_keyboard())
+    elif data.startswith("manage:groupask:"):
+        if query.from_user.id not in await reviewers(bot):
+            await query.answer("Not authorized.", show_alert=True)
+            return
+        uid = int(data.rsplit(":", 1)[1])
+        await query.answer()
+        await query.message.answer(f"⚠️ Confirm removal of <code>{uid}</code> from the Fytergram group?", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Yes, remove from group", callback_data=f"manage:groupremove:{uid}", style="danger")],
+            [InlineKeyboardButton(text="Cancel", callback_data=f"manage:select:{uid}", style="primary")],
+        ]))
+    elif data.startswith("manage:groupremove:"):
+        if query.from_user.id not in await reviewers(bot):
+            await query.answer("Not authorized.", show_alert=True)
+            return
+        uid = int(data.rsplit(":", 1)[1])
+        if uid in (BOT_OWNER_ID, GROUP_OWNER_ID):
+            await query.answer("Owner accounts are protected.", show_alert=True)
+            return
+        try:
+            target = await bot.get_chat_member(GROUP_ID, uid)
+            if target.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
+                await query.answer("Group admins and the group owner are protected.", show_alert=True)
+                return
+            await bot.ban_chat_member(GROUP_ID, uid)
+            await bot.unban_chat_member(GROUP_ID, uid)
+            await query.answer("Member removed from group.")
+            await query.message.answer(f"✅ User <code>{uid}</code> was removed from the group. Their directory exclusion remains.")
+        except (TelegramBadRequest, TelegramForbiddenError) as exc:
+            log.warning("Group removal failed for %s: %s", uid, exc)
+            await query.answer("Could not remove user. Check the bot's administrator permissions.", show_alert=True)
     elif data == "about":
         await query.answer()
         await query.message.answer(
