@@ -278,12 +278,49 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
         )
 
 
+async def sync_accepted_members(bot: Bot):
+    """Recover accepted applicants who are already in the group but whose join update was missed."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("""
+          SELECT bu.user_id,bu.first_name,bu.last_name,bu.username
+          FROM bot_users bu
+          JOIN applications a ON a.id = (
+            SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id = bu.user_id
+          )
+          WHERE a.status='accepted'
+            AND bu.user_id NOT IN (SELECT user_id FROM directory_exclusions)
+        """)
+        accepted_users = await cur.fetchall()
+        await cur.close()
+
+    synced = 0
+    for user_id, first_name, last_name, username in accepted_users:
+        try:
+            chat_member = await bot.get_chat_member(GROUP_ID, user_id)
+            status = chat_member.status
+            is_current_member = status in (
+                ChatMemberStatus.MEMBER,
+                ChatMemberStatus.ADMINISTRATOR,
+                ChatMemberStatus.CREATOR,
+            ) or (
+                status == ChatMemberStatus.RESTRICTED
+                and getattr(chat_member, "is_member", False)
+            )
+            if is_current_member:
+                await save_member(chat_member.user, status.value)
+                synced += 1
+        except (TelegramBadRequest, TelegramForbiddenError) as exc:
+            log.info("Could not sync accepted applicant %s into directory: %s", user_id, exc)
+    log.info("Directory sync: verified %s accepted applicants currently in the group", synced)
+
+
 async def member_poster(bot: Bot) -> BufferedInputFile:
+    await sync_accepted_members(bot)
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
           SELECT user_id,first_name,last_name,username,status FROM members
           WHERE user_id NOT IN (SELECT user_id FROM directory_exclusions)
-          ORDER BY first_name COLLATE NOCASE LIMIT 48
+          ORDER BY last_seen DESC, first_name COLLATE NOCASE LIMIT 48
         """)
         members = await cur.fetchall()
         await cur.close()
