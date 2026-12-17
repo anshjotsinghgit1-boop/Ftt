@@ -391,25 +391,21 @@ async def member_poster(bot: Bot, page: int = 0):
     await sync_accepted_members(bot)
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
-          SELECT user_id,first_name,last_name,username,status,sort_time
-          FROM (
-            SELECT m.user_id,
-                   COALESCE(NULLIF(bu.first_name,''),m.first_name) AS first_name,
-                   COALESCE(NULLIF(bu.last_name,''),m.last_name) AS last_name,
-                   COALESCE(NULLIF(bu.username,''),m.username) AS username,
-                   m.status AS status,
-                   COALESCE(bu.last_updated,m.last_seen,'') AS sort_time
-            FROM members m
-            LEFT JOIN bot_users bu ON bu.user_id=m.user_id
-            WHERE m.user_id NOT IN (SELECT user_id FROM directory_exclusions)
-            UNION ALL
-            SELECT bu.user_id,bu.first_name,bu.last_name,bu.username,
-                   'bot_registered' AS status,bu.last_updated AS sort_time
-            FROM bot_users bu
-            LEFT JOIN members m ON m.user_id=bu.user_id
-            WHERE m.user_id IS NULL
-              AND bu.user_id NOT IN (SELECT user_id FROM directory_exclusions)
-          )
+          SELECT m.user_id,
+                 COALESCE(NULLIF(bu.first_name,''),m.first_name) AS first_name,
+                 COALESCE(NULLIF(bu.last_name,''),m.last_name) AS last_name,
+                 COALESCE(NULLIF(bu.username,''),m.username) AS username,
+                 m.status AS status,
+                 COALESCE(bu.last_updated,m.last_seen,'') AS sort_time
+          FROM members m
+          LEFT JOIN bot_users bu ON bu.user_id=m.user_id
+          WHERE m.user_id NOT IN (SELECT user_id FROM directory_exclusions)
+            AND EXISTS (
+              SELECT 1 FROM applications a
+              WHERE a.user_id=m.user_id
+                AND a.id=(SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id=m.user_id)
+                AND a.status='accepted'
+            )
           ORDER BY sort_time DESC, first_name COLLATE NOCASE
         """)
         all_members = await cur.fetchall()
@@ -499,18 +495,18 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
             """)
         else:
             cur = await db.execute("""
-                SELECT user_id,first_name,last_name,username FROM (
-                    SELECT m.user_id,COALESCE(NULLIF(b.first_name,''),m.first_name) first_name,
-                           COALESCE(NULLIF(b.last_name,''),m.last_name) last_name,
-                           COALESCE(NULLIF(b.username,''),m.username) username,
-                           COALESCE(b.last_updated,m.last_seen,'') sort_time
-                    FROM members m LEFT JOIN bot_users b ON b.user_id=m.user_id
-                    WHERE m.user_id NOT IN (SELECT user_id FROM directory_exclusions)
-                    UNION ALL
-                    SELECT b.user_id,b.first_name,b.last_name,b.username,b.last_updated
-                    FROM bot_users b LEFT JOIN members m ON m.user_id=b.user_id
-                    WHERE m.user_id IS NULL AND b.user_id NOT IN (SELECT user_id FROM directory_exclusions)
-                ) ORDER BY sort_time DESC, first_name COLLATE NOCASE
+                SELECT m.user_id,COALESCE(NULLIF(b.first_name,''),m.first_name),
+                       COALESCE(NULLIF(b.last_name,''),m.last_name),
+                       COALESCE(NULLIF(b.username,''),m.username)
+                FROM members m LEFT JOIN bot_users b ON b.user_id=m.user_id
+                WHERE m.user_id NOT IN (SELECT user_id FROM directory_exclusions)
+                  AND EXISTS (
+                    SELECT 1 FROM applications a
+                    WHERE a.user_id=m.user_id
+                      AND a.id=(SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id=m.user_id)
+                      AND a.status='accepted'
+                  )
+                ORDER BY COALESCE(b.last_updated,m.last_seen,'') DESC
             """)
         rows = await cur.fetchall()
         await cur.close()
@@ -594,15 +590,23 @@ async def show_member_search(message: Message, bot: Bot, term: str):
                    COALESCE(NULLIF(b.username,''),m.username,''),
                    CASE WHEN d.user_id IS NULL THEN 0 ELSE 1 END
             FROM (
-                SELECT user_id FROM members UNION SELECT user_id FROM bot_users
+                SELECT user_id FROM members
                 UNION SELECT user_id FROM directory_exclusions
             ) x
             LEFT JOIN bot_users b ON b.user_id=x.user_id
             LEFT JOIN members m ON m.user_id=x.user_id
             LEFT JOIN directory_exclusions d ON d.user_id=x.user_id
-            WHERE CAST(x.user_id AS TEXT)=?
-               OR b.first_name LIKE ? OR b.last_name LIKE ? OR b.username LIKE ?
-               OR m.first_name LIKE ? OR m.last_name LIKE ? OR m.username LIKE ?
+            WHERE (d.user_id IS NOT NULL OR EXISTS (
+                SELECT 1 FROM applications a
+                WHERE a.user_id=x.user_id
+                  AND a.id=(SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id=x.user_id)
+                  AND a.status='accepted'
+            ))
+              AND (
+                CAST(x.user_id AS TEXT)=?
+                OR b.first_name LIKE ? OR b.last_name LIKE ? OR b.username LIKE ?
+                OR m.first_name LIKE ? OR m.last_name LIKE ? OR m.username LIKE ?
+              )
             ORDER BY b.last_updated DESC LIMIT 20
         """, (term, like, like, like, like, like, like))
         rows = await cur.fetchall()
