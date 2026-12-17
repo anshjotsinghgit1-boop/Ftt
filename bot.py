@@ -181,6 +181,10 @@ async def reviewers(bot: Bot) -> set[int]:
     return ids
 
 
+def is_owner(user_id: int) -> bool:
+    return user_id in {BOT_OWNER_ID, GROUP_OWNER_ID}
+
+
 async def group_membership_label(bot: Bot, user_id: int) -> str:
     try:
         member = await bot.get_chat_member(GROUP_ID, user_id)
@@ -249,9 +253,8 @@ async def send_application(bot: Bot, message: Message):
 
 async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_id: int):
     reviewer = query.from_user.id
-    allowed = await reviewers(bot)
-    if reviewer not in allowed:
-        await query.answer("Only Fytergram reviewers can decide applications.", show_alert=True)
+    if not is_owner(reviewer):
+        await query.answer("Only Fytergram owners can accept or decline applications.", show_alert=True)
         return
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
@@ -719,8 +722,8 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         await query.answer()
         await show_member_actions(query.message, bot, int(data.rsplit(":", 1)[1]))
     elif data.startswith("manage:remove:"):
-        if query.from_user.id not in await reviewers(bot):
-            await query.answer("Not authorized.", show_alert=True)
+        if not is_owner(query.from_user.id):
+            await query.answer("Only Fytergram owners can remove members.", show_alert=True)
             return
         uid = int(data.rsplit(":", 1)[1])
         async with aiosqlite.connect(DB_PATH) as db:
@@ -743,8 +746,8 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         await query.answer("Member restored.")
         await query.message.answer(f"✅ User <code>{uid}</code> is visible in the directory again.", reply_markup=manage_menu_keyboard())
     elif data.startswith("manage:groupask:"):
-        if query.from_user.id not in await reviewers(bot):
-            await query.answer("Not authorized.", show_alert=True)
+        if not is_owner(query.from_user.id):
+            await query.answer("Only Fytergram owners can remove members from the group.", show_alert=True)
             return
         uid = int(data.rsplit(":", 1)[1])
         await query.answer()
@@ -753,8 +756,8 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             [InlineKeyboardButton(text="Cancel", callback_data=f"manage:select:{uid}")],
         ]))
     elif data.startswith("manage:groupremove:"):
-        if query.from_user.id not in await reviewers(bot):
-            await query.answer("Not authorized.", show_alert=True)
+        if not is_owner(query.from_user.id):
+            await query.answer("Only Fytergram owners can remove members from the group.", show_alert=True)
             return
         uid = int(data.rsplit(":", 1)[1])
         if uid in (BOT_OWNER_ID, GROUP_OWNER_ID):
