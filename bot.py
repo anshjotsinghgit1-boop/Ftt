@@ -595,10 +595,34 @@ async def start_handler(message: Message):
             reply_markup=owner_menu(),
         )
     else:
+        welcome_text = (
+            "WELCOME TO FYTERGRAM 💜\n\n"
+            "Submit an application to join Fytergram 💜\n"
+            "BAKI DOGLE LOG STAY AWAY 💜"
+        )
         await message.answer(
-            "💜 <b>WELCOME TO FYTERGRAM</b>\n\n"
-            "A community built around its members. Submit an application to be reviewed by the owner and current admins. "
-            "If accepted, you will receive the group join link. You can also explore the member directory below.",
+            welcome_text,
+            parse_mode=None,
+            entities=[
+                MessageEntity(
+                    type=MessageEntityType.CUSTOM_EMOJI,
+                    offset=21,
+                    length=2,
+                    custom_emoji_id="5848256284616297541",
+                ),
+                MessageEntity(
+                    type=MessageEntityType.CUSTOM_EMOJI,
+                    offset=65,
+                    length=2,
+                    custom_emoji_id="5449659559788443034",
+                ),
+                MessageEntity(
+                    type=MessageEntityType.CUSTOM_EMOJI,
+                    offset=93,
+                    length=2,
+                    custom_emoji_id="5395755821848083159",
+                ),
+            ],
             reply_markup=main_menu(),
         )
 
