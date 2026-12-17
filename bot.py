@@ -16,7 +16,7 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BufferedInputFile, CallbackQuery, ChatMemberUpdated, InlineKeyboardButton,
-    InlineKeyboardMarkup, Message,
+    InlineKeyboardMarkup, Message, ChatJoinRequest,
 )
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont
@@ -341,6 +341,38 @@ async def chat_member_handler(event: ChatMemberUpdated):
     await save_member(user, status.value)
 
 
+async def join_request_handler(event: ChatJoinRequest, bot: Bot):
+    if event.chat.id != GROUP_ID:
+        return
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT status FROM applications WHERE user_id=? ORDER BY id DESC LIMIT 1",
+            (event.from_user.id,),
+        )
+        row = await cur.fetchone()
+        await cur.close()
+    if row and row[0] == "accepted":
+        try:
+            await bot.approve_chat_join_request(GROUP_ID, event.from_user.id)
+            await save_member(event.from_user, "member")
+            await bot.send_message(
+                event.from_user.id,
+                "✅ Your Fytergram join request has been approved. Welcome to the community!",
+            )
+        except (TelegramBadRequest, TelegramForbiddenError) as exc:
+            log.warning("Could not approve join request for %s: %s", event.from_user.id, exc)
+    else:
+        try:
+            await bot.send_message(
+                event.from_user.id,
+                "Your Fytergram application must be accepted before joining. "
+                "Open this bot and submit your application first.",
+                reply_markup=main_menu(),
+            )
+        except (TelegramBadRequest, TelegramForbiddenError):
+            pass
+
+
 async def private_message_handler(message: Message, bot: Bot):
     user = message.from_user
     if not user or user.is_bot:
@@ -362,6 +394,7 @@ async def main():
     dp.message.register(track_group_message, F.chat.id == GROUP_ID)
     dp.message.register(private_message_handler, F.chat.type == "private")
     dp.chat_member.register(chat_member_handler)
+    dp.chat_join_request.register(join_request_handler)
     dp.callback_query.register(callback_handler)
     await bot.delete_webhook(drop_pending_updates=False)
     me = await bot.get_me()
