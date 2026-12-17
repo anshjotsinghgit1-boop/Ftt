@@ -538,7 +538,7 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
         title = f"♻️ <b>Excluded members</b> — {total} total\nTap a member to restore them."
         buttons.append([InlineKeyboardButton(text="↩️ Back", callback_data="manage")])
     else:
-        title = f"🛠 <b>Manage Members</b> — {total} listed\nNumbers are continuous across pages. Select a member to manage."
+        title = f"🛠 Manage Members — {total} listed\nClick on any member to manage Him/Her"
         buttons.extend([
             [InlineKeyboardButton(text="🔎 Search", callback_data="manage:search", style="primary")],
             [InlineKeyboardButton(text="♻️ Restore excluded", callback_data="manage:excluded", style="success")],
