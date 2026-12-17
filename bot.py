@@ -45,16 +45,23 @@ def name_of(user) -> str:
 
 def main_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📝 Send application to join Fytergram", callback_data="apply")],
-        [InlineKeyboardButton(text="👥 Fytergram members", callback_data="poster")],
-        [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about")],
+        [InlineKeyboardButton(text="📝 Send application to join Fytergram", callback_data="apply", style="primary")],
+        [InlineKeyboardButton(text="👥 Fytergram members", callback_data="poster", style="success")],
+        [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about", style="primary")],
+    ])
+
+
+def owner_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="👥 Open member directory", callback_data="poster", style="success")],
+        [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about", style="primary")],
     ])
 
 
 def review_keyboard(app_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Accept", callback_data=f"review:yes:{app_id}"),
-        InlineKeyboardButton(text="❌ Decline", callback_data=f"review:no:{app_id}"),
+        InlineKeyboardButton(text="✅ Accept", callback_data=f"review:yes:{app_id}", style="success"),
+        InlineKeyboardButton(text="❌ Decline", callback_data=f"review:no:{app_id}", style="danger"),
     ]])
 
 
@@ -248,7 +255,7 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
                 "🎉 <b>Your Fytergram application has been accepted!</b>\n\n"
                 f"Join the community here: {GROUP_LINK}",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(text="🚀 Join Fytergram", url=GROUP_LINK)
+                    InlineKeyboardButton(text="🚀 Join Fytergram", url=GROUP_LINK, style="success")
                 ]]),
             )
         else:
@@ -331,13 +338,35 @@ async def member_poster(bot: Bot) -> BufferedInputFile:
 
 
 async def start_handler(message: Message):
-    await save_bot_user(message.bot, message.from_user)
-    await message.answer(
-        "💜 <b>WELCOME TO FYTERGRAM</b>\n\n"
-        "A community built around its members. Submit an application to be reviewed by the owner and current admins. "
-        "If accepted, you will receive the group join link. You can also explore the member directory below.",
-        reply_markup=main_menu(),
-    )
+    user = message.from_user
+    if not user:
+        return
+    await save_bot_user(message.bot, user)
+    if user.id == BOT_OWNER_ID:
+        await message.answer(
+            "💜 <b>WELCOME BACK, FYTERGRAM BOT OWNER</b>\n\n"
+            "Your owner account is recognized. New applications are delivered to this chat "
+            "with green Accept and red Decline review buttons.\n\n"
+            "You can open the recorded member directory below. The public application menu "
+            "is hidden from your owner welcome.",
+            reply_markup=owner_menu(),
+        )
+    elif user.id == GROUP_OWNER_ID:
+        await message.answer(
+            "💜 <b>WELCOME BACK, FYTERGRAM GROUP OWNER</b>\n\n"
+            "Your group-owner account is recognized. New applications are delivered to this chat "
+            "with green Accept and red Decline review buttons.\n\n"
+            "You can open the recorded member directory below. The public application menu "
+            "is hidden from your owner welcome.",
+            reply_markup=owner_menu(),
+        )
+    else:
+        await message.answer(
+            "💜 <b>WELCOME TO FYTERGRAM</b>\n\n"
+            "A community built around its members. Submit an application to be reviewed by the owner and current admins. "
+            "If accepted, you will receive the group join link. You can also explore the member directory below.",
+            reply_markup=main_menu(),
+        )
 
 
 async def group_start(message: Message):
@@ -463,6 +492,11 @@ async def private_message_handler(message: Message, bot: Bot):
     await save_bot_user(bot, user)
     if await is_waiting(user.id):
         await send_application(bot, message)
+    elif user.id in (BOT_OWNER_ID, GROUP_OWNER_ID):
+        await message.answer(
+            "Owner access is recognized. New applications will be delivered here with review buttons.",
+            reply_markup=owner_menu(),
+        )
     else:
         await message.answer("Use the buttons below to apply to Fytergram.", reply_markup=main_menu())
 
