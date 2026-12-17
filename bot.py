@@ -491,10 +491,10 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
     if pages > 1:
         nav = []
         if page:
-            nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"manage:page:{page-1}", style="primary"))
+            nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=(f"manage:excludedpage:{page-1}" if excluded else f"manage:page:{page-1}"), style="primary"))
         nav.append(InlineKeyboardButton(text=f"{page+1}/{pages}", callback_data="manage:cancelled"))
         if page + 1 < pages:
-            nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"manage:page:{page+1}", style="primary"))
+            nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=(f"manage:excludedpage:{page+1}" if excluded else f"manage:page:{page+1}"), style="primary"))
         buttons.append(nav)
     if excluded:
         title = f"♻️ <b>Excluded members</b> — {total} total\nTap a member to restore them."
@@ -640,7 +640,8 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         except Exception:
             log.exception("Member poster failed")
             await query.message.answer("Could not create the member poster right now.")
-    elif data == "manage" or data.startswith("manage:"):
+    elif (data == "manage" or data.startswith("manage:page:") or data.startswith("manage:excludedpage:")
+          or data in ("manage:search", "manage:cancel", "manage:excluded", "manage:cancelled")):
         if query.from_user.id not in await reviewers(bot):
             await query.answer("Only the bot owner and current group admins can manage members.", show_alert=True)
             return
@@ -660,6 +661,11 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         if data == "manage:excluded":
             await query.answer()
             await show_manage_list(query.message, bot, 0, excluded=True)
+            return
+        if data.startswith("manage:excludedpage:"):
+            page = int(data.rsplit(":", 1)[1])
+            await query.answer()
+            await show_manage_list(query.message, bot, page, excluded=True)
             return
         page = int(data.rsplit(":", 1)[1]) if data.startswith("manage:page:") else 0
         await query.answer()
