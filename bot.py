@@ -150,10 +150,25 @@ async def reviewers(bot: Bot) -> set[int]:
     return ids
 
 
+async def group_membership_label(bot: Bot, user_id: int) -> str:
+    try:
+        member = await bot.get_chat_member(GROUP_ID, user_id)
+        if member.status in (ChatMemberStatus.MEMBER, ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
+            return "✅ Currently in Fytergram group"
+        if member.status == ChatMemberStatus.RESTRICTED and getattr(member, "is_member", False):
+            return "✅ Currently in Fytergram group (restricted)"
+        return "❌ Not currently in Fytergram group"
+    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+        log.info("Could not check group membership for %s: %s", user_id, exc)
+        return "⚠️ Group membership could not be verified"
+
+
 async def send_application(bot: Bot, message: Message):
     user = message.from_user
     if not user:
         return
+    await save_bot_user(bot, user)
+    membership_label = await group_membership_label(bot, user.id)
     if not (message.text or message.caption or message.photo):
         await message.answer("Please send one text message, or one photo with a caption, as your application.")
         return
@@ -172,7 +187,9 @@ async def send_application(bot: Bot, message: Message):
         "📨 <b>NEW FYTERGRAM APPLICATION</b>\n\n"
         f"👤 Applicant: <a href=\"tg://user?id={user.id}\">{esc(name_of(user))}</a>\n"
         f"🆔 User ID: <code>{user.id}</code>\n"
-        f"🔗 Username: @{esc(user.username) if user.username else 'not set'}\n\n"
+        f"🔗 Username: @{esc(user.username) if user.username else 'not set'}\n"
+        "🤖 Bot registration: <b>Registered</b>\n"
+        f"👥 Group membership: <b>{esc(membership_label)}</b>\n\n"
         f"💬 <b>Application message</b>\n{esc(text)}\n\n"
         f"Application: <code>#{app_id}</code>"
     )
