@@ -45,20 +45,28 @@ def name_of(user) -> str:
     )
 
 
-def main_menu() -> InlineKeyboardMarkup:
+def main_menu(can_leave: bool = False) -> InlineKeyboardMarkup:
+    first_button = (
+        InlineKeyboardButton(text="🚪 LEAVE FG", callback_data="leave:confirm", style="danger")
+        if can_leave else
+        InlineKeyboardButton(text="📝 Send application to join Fytergram", callback_data="apply", style="primary")
+    )
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📝 Send application to join Fytergram", callback_data="apply", style="primary")],
+        [first_button],
         [InlineKeyboardButton(text="FYTERS", callback_data="poster", style="primary", icon_custom_emoji_id="5294367118756684504")],
         [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about")],
     ])
 
 
-def owner_menu() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+def owner_menu(can_leave: bool = False) -> InlineKeyboardMarkup:
+    rows = [
         [InlineKeyboardButton(text="FYTERS", callback_data="poster", style="primary", icon_custom_emoji_id="5294367118756684504")],
         [InlineKeyboardButton(text="🛠 Manage members", callback_data="manage", style="primary")],
         [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about")],
-    ])
+    ]
+    if can_leave:
+        rows.insert(0, [InlineKeyboardButton(text="🚪 LEAVE FG", callback_data="leave:confirm", style="danger")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def review_keyboard(app_id: int) -> InlineKeyboardMarkup:
@@ -184,6 +192,31 @@ async def reviewers(bot: Bot) -> set[int]:
 
 def is_owner(user_id: int) -> bool:
     return user_id in OWNER_IDS
+
+
+async def has_accepted_membership(bot: Bot, user_id: int) -> bool:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT status FROM applications WHERE user_id=? ORDER BY id DESC LIMIT 1",
+            (user_id,),
+        )
+        row = await cur.fetchone()
+        await cur.close()
+    if not row or row[0] != "accepted":
+        return False
+    try:
+        member = await bot.get_chat_member(GROUP_ID, user_id)
+        return member.status in (
+            ChatMemberStatus.MEMBER,
+            ChatMemberStatus.ADMINISTRATOR,
+            ChatMemberStatus.CREATOR,
+        ) or (
+            member.status == ChatMemberStatus.RESTRICTED
+            and getattr(member, "is_member", False)
+        )
+    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+        log.info("Could not verify accepted membership for %s: %s", user_id, exc)
+        return False
 
 
 async def group_membership_label(bot: Bot, user_id: int) -> str:
@@ -590,6 +623,7 @@ async def start_handler(message: Message):
     if not user:
         return
     await save_bot_user(message.bot, user)
+    can_leave = await has_accepted_membership(message.bot, user.id)
     if user.id in await reviewers(message.bot):
         welcome_owner_text = (
             "WELCOME OWNER 💜\n\n"
@@ -606,7 +640,7 @@ async def start_handler(message: Message):
                     custom_emoji_id="5204348809005512101",
                 ),
             ],
-            reply_markup=owner_menu(),
+            reply_markup=owner_menu(can_leave=can_leave),
         )
     else:
         welcome_text = (
@@ -637,7 +671,7 @@ async def start_handler(message: Message):
                     custom_emoji_id="5395755821848083159",
                 ),
             ],
-            reply_markup=main_menu(),
+            reply_markup=main_menu(can_leave=can_leave),
         )
 
 
@@ -651,6 +685,10 @@ async def group_start(message: Message):
 async def callback_handler(query: CallbackQuery, bot: Bot):
     data = query.data or ""
     if data == "apply":
+        if await has_accepted_membership(bot, query.from_user.id):
+            await query.answer("You're already an accepted Fytergram member.", show_alert=True)
+            await query.message.answer("You're already a Fytergram member.", reply_markup=main_menu(can_leave=True))
+            return
         await set_waiting(query.from_user.id, True)
         await query.message.answer(
             "📝 <b>Send your Fytergram application now.</b>\n\n"
@@ -659,6 +697,45 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             "Your message will be shared with the Fytergram owner and current admins."
         )
         await query.answer()
+    elif data == "leave:confirm":
+        if not await has_accepted_membership(bot, query.from_user.id):
+            await query.answer("You must be an accepted, current group member to use this.", show_alert=True)
+            return
+        await query.answer()
+        await query.message.answer(
+            "⚠️ <b>Are you sure you want to leave Fytergram?</b>\n\n"
+            "You will be removed from the group. You can ask an owner about rejoining later.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="Yes, leave FG", callback_data="leave:yes", style="danger")],
+                [InlineKeyboardButton(text="Cancel", callback_data="leave:no", style="primary")],
+            ]),
+        )
+    elif data == "leave:no":
+        await query.answer("Leaving cancelled.")
+        if query.message:
+            await query.message.edit_reply_markup(reply_markup=None)
+    elif data == "leave:yes":
+        user_id = query.from_user.id
+        if not await has_accepted_membership(bot, user_id):
+            await query.answer("Your membership could not be verified.", show_alert=True)
+            return
+        try:
+            await bot.ban_chat_member(GROUP_ID, user_id)
+            await bot.unban_chat_member(GROUP_ID, user_id)
+            await query.answer("You have left Fytergram.")
+            if query.message:
+                await query.message.edit_reply_markup(reply_markup=None)
+            await query.message.answer(
+                "🚪 <b>You have left Fytergram.</b>\n\n"
+                "If you want to return, contact a Fytergram owner.",
+                reply_markup=main_menu(),
+            )
+        except (TelegramBadRequest, TelegramForbiddenError) as exc:
+            log.warning("Voluntary leave failed for %s: %s", user_id, exc)
+            await query.answer(
+                "I couldn't remove you. The bot may lack permission, or your account may have admin/owner status.",
+                show_alert=True,
+            )
     elif data == "poster" or data.startswith("poster:"):
         if data == "poster:noop":
             await query.answer()
@@ -872,19 +949,20 @@ async def private_message_handler(message: Message, bot: Bot):
         return
     await save_bot_user(bot, user)
     allowed = user.id in await reviewers(bot)
+    can_leave = await has_accepted_membership(bot, user.id)
     if allowed and await is_member_searching(user.id):
         await set_member_search(user.id, False)
         term = (message.text or "").strip()
         if term:
             await show_member_search(message, bot, term)
         else:
-            await message.answer("Search cancelled.", reply_markup=owner_menu())
+            await message.answer("Search cancelled.", reply_markup=owner_menu(can_leave=can_leave))
     elif await is_waiting(user.id):
         await send_application(bot, message)
     elif allowed:
-        await message.answer("Reviewer access is recognized. Manage members and review applications below.", reply_markup=owner_menu())
+        await message.answer("Reviewer access is recognized. Manage members and review applications below.", reply_markup=owner_menu(can_leave=can_leave))
     else:
-        await message.answer("Use the buttons below to apply to Fytergram.", reply_markup=main_menu())
+        await message.answer("Use the buttons below to apply to Fytergram.", reply_markup=main_menu(can_leave=can_leave))
 
 
 async def main():
