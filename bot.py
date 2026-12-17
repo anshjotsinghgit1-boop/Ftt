@@ -587,11 +587,21 @@ async def start_handler(message: Message):
         return
     await save_bot_user(message.bot, user)
     if user.id in await reviewers(message.bot):
-        role = "BOT OWNER" if user.id == BOT_OWNER_ID else ("GROUP OWNER" if user.id == GROUP_OWNER_ID else "GROUP ADMIN")
+        welcome_owner_text = (
+            "WELCOME OWNER 💜\n\n"
+            "You can review applications, manage members & Admins."
+        )
         await message.answer(
-            f"💜 <b>WELCOME BACK, FYTERGRAM {role}</b>\n\n"
-            "Your reviewer access is active. You can review applications, open the directory, "
-            "and manage member directory records below.",
+            welcome_owner_text,
+            parse_mode=None,
+            entities=[
+                MessageEntity(
+                    type=MessageEntityType.CUSTOM_EMOJI,
+                    offset=14,
+                    length=2,
+                    custom_emoji_id="5204348809005512101",
+                ),
+            ],
             reply_markup=owner_menu(),
         )
     else:
