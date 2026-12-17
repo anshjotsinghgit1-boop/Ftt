@@ -314,16 +314,52 @@ async def sync_accepted_members(bot: Bot):
     log.info("Directory sync: verified %s accepted applicants currently in the group", synced)
 
 
-async def member_poster(bot: Bot) -> BufferedInputFile:
+def poster_navigation(page: int, total_pages: int) -> InlineKeyboardMarkup | None:
+    if total_pages <= 1:
+        return None
+    buttons = []
+    if page > 0:
+        buttons.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"poster:{page-1}", style="primary"))
+    buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="poster:noop"))
+    if page + 1 < total_pages:
+        buttons.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"poster:{page+1}", style="primary"))
+    return InlineKeyboardMarkup(inline_keyboard=[buttons])
+
+
+async def member_poster(bot: Bot, page: int = 0):
     await sync_accepted_members(bot)
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
-          SELECT user_id,first_name,last_name,username,status FROM members
-          WHERE user_id NOT IN (SELECT user_id FROM directory_exclusions)
-          ORDER BY last_seen DESC, first_name COLLATE NOCASE LIMIT 48
+          SELECT user_id,first_name,last_name,username,status,sort_time
+          FROM (
+            SELECT m.user_id,
+                   COALESCE(NULLIF(bu.first_name,''),m.first_name) AS first_name,
+                   COALESCE(NULLIF(bu.last_name,''),m.last_name) AS last_name,
+                   COALESCE(NULLIF(bu.username,''),m.username) AS username,
+                   m.status AS status,
+                   COALESCE(bu.last_updated,m.last_seen,'') AS sort_time
+            FROM members m
+            LEFT JOIN bot_users bu ON bu.user_id=m.user_id
+            WHERE m.user_id NOT IN (SELECT user_id FROM directory_exclusions)
+            UNION ALL
+            SELECT bu.user_id,bu.first_name,bu.last_name,bu.username,
+                   'bot_registered' AS status,bu.last_updated AS sort_time
+            FROM bot_users bu
+            LEFT JOIN members m ON m.user_id=bu.user_id
+            WHERE m.user_id IS NULL
+              AND bu.user_id NOT IN (SELECT user_id FROM directory_exclusions)
+          )
+          ORDER BY sort_time DESC, first_name COLLATE NOCASE
         """)
-        members = await cur.fetchall()
+        all_members = await cur.fetchall()
         await cur.close()
+
+    page_size = 48
+    total_count = len(all_members)
+    total_pages = max(1, (total_count + page_size - 1) // page_size)
+    page = max(0, min(page, total_pages - 1))
+    members = all_members[page * page_size:(page + 1) * page_size]
+
     width, card_w, card_h, gap = 1200, 260, 230, 22
     cols = 4
     rows = max(1, (len(members) + cols - 1) // cols)
@@ -337,10 +373,11 @@ async def member_poster(bot: Bot) -> BufferedInputFile:
     except OSError:
         title_font, name_font, small_font = ImageFont.load_default(), ImageFont.load_default(), ImageFont.load_default()
     draw.text((width // 2, 58), "FYTERGRAM", font=title_font, fill="#ffffff", anchor="mm")
-    draw.text((width // 2, 132), f"COMMUNITY MEMBERS  •  {len(members)} RECORDED", font=small_font, fill="#b9a9ff", anchor="mm")
+    draw.text((width // 2, 132), f"COMMUNITY DIRECTORY  •  {total_count} REGISTERED", font=small_font, fill="#b9a9ff", anchor="mm")
+    draw.text((width // 2, 158), f"PAGE {page + 1} OF {total_pages}", font=small_font, fill="#8c7cc8", anchor="mm")
     if not members:
-        draw.text((width // 2, 260), "Member directory is building as members join or interact.", font=name_font, fill="#ffffff", anchor="mm")
-    for i, (uid, first, last, username, member_status) in enumerate(members):
+        draw.text((width // 2, 280), "No registered members yet. Users appear after they press /start.", font=name_font, fill="#ffffff", anchor="mm")
+    for i, (uid, first, last, username, member_status, sort_time) in enumerate(members):
         x = 35 + (i % cols) * (card_w + 18)
         y = 190 + (i // cols) * (card_h + gap)
         draw.rounded_rectangle((x, y, x + card_w, y + card_h), radius=22, fill="#211a42", outline="#51418a", width=2)
@@ -366,13 +403,17 @@ async def member_poster(bot: Bot) -> BufferedInputFile:
         full = " ".join(v for v in (first, last) if v) or (f"@{username}" if username else str(uid))
         draw.text((x + card_w // 2, y + 157), full[:22], font=name_font, fill="#ffffff", anchor="mm")
         handle = f"@{username}" if username else f"ID {uid}"
-        state = "LEFT GROUP" if member_status in ("left", "kicked") else "GROUP MEMBER"
+        if member_status == "bot_registered":
+            state, state_color = "BOT REGISTERED", "#8dc7ff"
+        elif member_status in ("left", "kicked"):
+            state, state_color = "LEFT GROUP", "#ff9b9b"
+        else:
+            state, state_color = "GROUP MEMBER", "#8ce0b0"
         draw.text((x + card_w // 2, y + 190), handle[:24], font=small_font, fill="#b9a9ff", anchor="mm")
-        draw.text((x + card_w // 2, y + 214), state, font=small_font, fill="#ff9b9b" if state == "LEFT GROUP" else "#8ce0b0", anchor="mm")
+        draw.text((x + card_w // 2, y + 214), state, font=small_font, fill=state_color, anchor="mm")
     out = io.BytesIO()
     canvas.save(out, format="PNG", optimize=True)
-    return BufferedInputFile(out.getvalue(), filename="fytergram_members.png")
-
+    return BufferedInputFile(out.getvalue(), filename=f"fytergram_members_{page+1}.png"), page, total_pages, total_count
 
 async def start_handler(message: Message):
     user = message.from_user
@@ -424,11 +465,23 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             "Your message will be shared with the Fytergram owner and current admins."
         )
         await query.answer()
-    elif data == "poster":
-        await query.answer("Preparing the member poster…")
+    elif data == "poster" or data.startswith("poster:"):
+        if data == "poster:noop":
+            await query.answer()
+            return
+        page = int(data.split(":", 1)[1]) if ":" in data else 0
+        await query.answer("Preparing the member directory…")
         try:
-            poster = await member_poster(bot)
-            await query.message.answer_photo(poster, caption="💜 <b>FYTERGRAM — OUR MEMBERS</b>\nRecorded community members.")
+            poster, page, total_pages, total_count = await member_poster(bot, page)
+            caption = (
+                "💜 <b>FYTERGRAM — COMMUNITY DIRECTORY</b>\n"
+                f"Registered profiles: <b>{total_count}</b>\n"
+                "GROUP MEMBER = currently in group · LEFT GROUP = previously joined · BOT REGISTERED = started the bot only."
+            )
+            await query.message.answer_photo(
+                poster, caption=caption,
+                reply_markup=poster_navigation(page, total_pages),
+            )
         except Exception:
             log.exception("Member poster failed")
             await query.message.answer("Could not create the member poster right now.")
