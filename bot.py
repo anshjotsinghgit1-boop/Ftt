@@ -92,7 +92,11 @@ async def save_member(chat_id: int, user, status: str = "member", joined: bool =
                 first_name=excluded.first_name,
                 last_name=excluded.last_name,
                 username=excluded.username,
-                status=excluded.status,
+                status=CASE
+                    WHEN members.status IN ('administrator', 'creator')
+                         AND excluded.status = 'member' THEN members.status
+                    ELSE excluded.status
+                END,
                 joined_at=CASE
                     WHEN excluded.joined_at IS NOT NULL THEN excluded.joined_at
                     ELSE members.joined_at
@@ -457,7 +461,6 @@ async def main() -> None:
     dp.message.register(stats_handler, Command("stats"))
     dp.message.register(setlink_handler, Command("setlink"))
     dp.message.register(export_handler, Command("export"))
-    dp.message.register(new_members_handler, F.new_chat_members)
     dp.chat_member.register(chat_member_handler)
     dp.callback_query.register(callback_handler)
     dp.message.register(message_tracker, F.chat.type.in_({"group", "supergroup"}))
