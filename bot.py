@@ -610,7 +610,7 @@ async def start_handler(message: Message):
     else:
         welcome_text = (
             "WELCOME TO FYTERGRAM 💜\n\n"
-            "Submit an application to join Fytergram 💜\n"
+            "SUBMIT AN APPLICATION TO JOIN 💜\n"
             "BAKI DOGLE LOG STAY AWAY 💜"
         )
         await message.answer(
@@ -625,13 +625,13 @@ async def start_handler(message: Message):
                 ),
                 MessageEntity(
                     type=MessageEntityType.CUSTOM_EMOJI,
-                    offset=65,
+                    offset=55,
                     length=2,
                     custom_emoji_id="5449659559788443034",
                 ),
                 MessageEntity(
                     type=MessageEntityType.CUSTOM_EMOJI,
-                    offset=93,
+                    offset=83,
                     length=2,
                     custom_emoji_id="5395755821848083159",
                 ),
