@@ -45,24 +45,24 @@ def name_of(user) -> str:
 
 def main_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📝 Send application to join Fytergram", callback_data="apply")],
-        [InlineKeyboardButton(text="👥 Fytergram members", callback_data="poster")],
+        [InlineKeyboardButton(text="📝 Send application to join Fytergram", callback_data="apply", style="primary")],
+        [InlineKeyboardButton(text="👥 Fytergram members", callback_data="poster", style="primary")],
         [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about")],
     ])
 
 
 def owner_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="👥 Open member directory", callback_data="poster")],
-        [InlineKeyboardButton(text="🛠 Manage members", callback_data="manage")],
+        [InlineKeyboardButton(text="👥 Open member directory", callback_data="poster", style="primary")],
+        [InlineKeyboardButton(text="🛠 Manage members", callback_data="manage", style="primary")],
         [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about")],
     ])
 
 
 def review_keyboard(app_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Accept", callback_data=f"review:yes:{app_id}"),
-        InlineKeyboardButton(text="❌ Decline", callback_data=f"review:no:{app_id}"),
+        InlineKeyboardButton(text="✅ Accept", callback_data=f"review:yes:{app_id}", style="success"),
+        InlineKeyboardButton(text="❌ Decline", callback_data=f"review:no:{app_id}", style="danger"),
     ]])
 
 
@@ -278,7 +278,7 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
                 "🎉 <b>Your Fytergram application has been accepted!</b>\n\n"
                 f"Join the community here: {GROUP_LINK}",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(text="🚀 Join Fytergram", url=GROUP_LINK)
+                    InlineKeyboardButton(text="🚀 Join Fytergram", url=GROUP_LINK, style="primary")
                 ]]),
             )
         else:
@@ -342,10 +342,10 @@ def poster_navigation(page: int, total_pages: int) -> InlineKeyboardMarkup | Non
         return None
     buttons = []
     if page > 0:
-        buttons.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"poster:{page-1}"))
+        buttons.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"poster:{page-1}", style="primary"))
     buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="poster:noop"))
     if page + 1 < total_pages:
-        buttons.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"poster:{page+1}"))
+        buttons.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"poster:{page+1}", style="primary"))
     return InlineKeyboardMarkup(inline_keyboard=[buttons])
 
 
@@ -441,10 +441,10 @@ async def member_poster(bot: Bot, page: int = 0):
 
 def manage_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📋 Browse directory", callback_data="manage")],
-        [InlineKeyboardButton(text="🔎 Search member", callback_data="manage:search")],
-        [InlineKeyboardButton(text="♻️ Restore excluded member", callback_data="manage:excluded")],
-        [InlineKeyboardButton(text="✖️ Close", callback_data="manage:cancelled")],
+        [InlineKeyboardButton(text="📋 Browse directory", callback_data="manage", style="primary")],
+        [InlineKeyboardButton(text="🔎 Search member", callback_data="manage:search", style="primary")],
+        [InlineKeyboardButton(text="♻️ Restore excluded member", callback_data="manage:excluded", style="success")],
+        [InlineKeyboardButton(text="✖️ Close", callback_data="manage:cancelled", style="danger")],
     ])
 
 
@@ -487,14 +487,14 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
         if len(display) > 30:
             display = display[:27] + "..."
         action = "restore" if excluded else "select"
-        buttons.append([InlineKeyboardButton(text=f"{offset}. {display}", callback_data=f"manage:{action}:{uid}")])
+        buttons.append([InlineKeyboardButton(text=f"{offset}. {display}", callback_data=f"manage:{action}:{uid}", style=("success" if excluded else "primary"))])
     if pages > 1:
         nav = []
         if page:
-            nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=(f"manage:excludedpage:{page-1}" if excluded else f"manage:page:{page-1}")))
+            nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=(f"manage:excludedpage:{page-1}" if excluded else f"manage:page:{page-1}"), style="primary"))
         nav.append(InlineKeyboardButton(text=f"{page+1}/{pages}", callback_data="manage:cancelled"))
         if page + 1 < pages:
-            nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=(f"manage:excludedpage:{page+1}" if excluded else f"manage:page:{page+1}")))
+            nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=(f"manage:excludedpage:{page+1}" if excluded else f"manage:page:{page+1}"), style="primary"))
         buttons.append(nav)
     if excluded:
         title = f"♻️ <b>Excluded members</b> — {total} total\nTap a member to restore them."
@@ -502,12 +502,12 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
     else:
         title = f"🛠 <b>Manage Members</b> — {total} listed\nNumbers are continuous across pages. Select a member to manage."
         buttons.extend([
-            [InlineKeyboardButton(text="🔎 Search", callback_data="manage:search")],
-            [InlineKeyboardButton(text="♻️ Restore excluded", callback_data="manage:excluded")],
+            [InlineKeyboardButton(text="🔎 Search", callback_data="manage:search", style="primary")],
+            [InlineKeyboardButton(text="♻️ Restore excluded", callback_data="manage:excluded", style="success")],
         ])
     if not shown:
         title += "\n\nNo members found."
-    buttons.append([InlineKeyboardButton(text="✖️ Close", callback_data="manage:cancelled")])
+    buttons.append([InlineKeyboardButton(text="✖️ Close", callback_data="manage:cancelled", style="danger")])
     await message.answer(title, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
 
@@ -532,12 +532,12 @@ async def show_member_actions(message: Message, bot: Bot, uid: int):
     group_state = await group_membership_label(bot, uid)
     if excluded:
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="♻️ Restore to Directory", callback_data=f"manage:restore:{uid}")],
+            [InlineKeyboardButton(text="♻️ Restore to Directory", callback_data=f"manage:restore:{uid}", style="success")],
             [InlineKeyboardButton(text="↩️ Back", callback_data="manage")],
         ])
     else:
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🗑 Remove from Directory", callback_data=f"manage:remove:{uid}")],
+            [InlineKeyboardButton(text="🗑 Remove from Directory", callback_data=f"manage:remove:{uid}", style="danger")],
             [InlineKeyboardButton(text="↩️ Back", callback_data="manage")],
         ])
     await message.answer(
@@ -573,7 +573,7 @@ async def show_member_search(message: Message, bot: Bot, term: str):
     for uid, first, last, username, excluded in rows:
         display = " ".join(x for x in (first, last) if x) or (f"@{username}" if username else str(uid))
         action = "restore" if excluded else "select"
-        buttons.append([InlineKeyboardButton(text=("♻️ " if excluded else "👤 ") + display[:40], callback_data=f"manage:{action}:{uid}")])
+        buttons.append([InlineKeyboardButton(text=("♻️ " if excluded else "👤 ") + display[:40], callback_data=f"manage:{action}:{uid}", style=("success" if excluded else "primary"))])
     buttons.append([InlineKeyboardButton(text="↩️ Back", callback_data="manage")])
     await message.answer(
         f"🔎 <b>Search results</b> for <code>{esc(term)}</code>\nFound: {len(rows)} (maximum 20 shown).",
@@ -686,8 +686,8 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             await db.commit()
         await query.answer("Removed from directory.")
         await query.message.answer(f"✅ User <code>{uid}</code> hidden from the directory. Group membership is unchanged.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🚫 Remove from Group", callback_data=f"manage:groupask:{uid}")],
-            [InlineKeyboardButton(text="↩️ Back to Manage Members", callback_data="manage")],
+            [InlineKeyboardButton(text="🚫 Remove from Group", callback_data=f"manage:groupask:{uid}", style="danger")],
+            [InlineKeyboardButton(text="↩️ Back to Manage Members", callback_data="manage", style="primary")],
             [InlineKeyboardButton(text="Cancel", callback_data="manage:cancelled")],
         ]))
     elif data.startswith("manage:restore:"):
@@ -707,7 +707,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         uid = int(data.rsplit(":", 1)[1])
         await query.answer()
         await query.message.answer(f"⚠️ Confirm removal of <code>{uid}</code> from the Fytergram group?", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Yes, remove from group", callback_data=f"manage:groupremove:{uid}")],
+            [InlineKeyboardButton(text="Yes, remove from group", callback_data=f"manage:groupremove:{uid}", style="danger")],
             [InlineKeyboardButton(text="Cancel", callback_data=f"manage:select:{uid}")],
         ]))
     elif data.startswith("manage:groupremove:"):
