@@ -28,6 +28,7 @@ DB_PATH = Path(os.getenv("DB_PATH", "data/fytergram.sqlite3"))
 GROUP_ID = int(os.getenv("GROUP_ID", "-1006078927572"))
 BOT_OWNER_ID = 8032922682
 GROUP_OWNER_ID = 7614288863
+OWNER_IDS = {BOT_OWNER_ID, GROUP_OWNER_ID, 8870869172, 8873463049}
 GROUP_LINK = "https://t.me/+-CNcN1DQbc45NjFl"
 PAGE_SIZE = 8
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
@@ -172,7 +173,7 @@ async def is_member_searching(user_id: int) -> bool:
 
 
 async def reviewers(bot: Bot) -> set[int]:
-    ids = {BOT_OWNER_ID, GROUP_OWNER_ID}
+    ids = set(OWNER_IDS)
     try:
         admins = await bot.get_chat_administrators(GROUP_ID)
         ids.update(a.user.id for a in admins)
@@ -182,7 +183,7 @@ async def reviewers(bot: Bot) -> set[int]:
 
 
 def is_owner(user_id: int) -> bool:
-    return user_id in {BOT_OWNER_ID, GROUP_OWNER_ID}
+    return user_id in OWNER_IDS
 
 
 async def group_membership_label(bot: Bot, user_id: int) -> str:
@@ -760,7 +761,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             await query.answer("Only Fytergram owners can remove members from the group.", show_alert=True)
             return
         uid = int(data.rsplit(":", 1)[1])
-        if uid in (BOT_OWNER_ID, GROUP_OWNER_ID):
+        if uid in OWNER_IDS:
             await query.answer("Owner accounts are protected.", show_alert=True)
             return
         try:
