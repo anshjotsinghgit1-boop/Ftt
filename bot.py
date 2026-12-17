@@ -592,7 +592,7 @@ async def start_handler(message: Message):
     if user.id in await reviewers(message.bot):
         welcome_owner_text = (
             "WELCOME OWNER 💜\n\n"
-            "You can review applications, manage members & Admins."
+            "You can review applications, manage members."
         )
         await message.answer(
             welcome_owner_text,
