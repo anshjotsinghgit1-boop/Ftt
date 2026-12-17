@@ -1,49 +1,41 @@
-# FTT — Telegram Group Member Bot
+# Fytergram Telegram Community Bot
 
-A multi-group Telegram bot built with Python, Aiogram 3 and SQLite.
+A Telegram bot for Fytergram membership applications, application review, and a visual member directory.
 
 ## Features
-- Welcome new members with a clean HTML welcome card and inline menu.
-- Keep a separate member directory for each group.
-- Record members seen in messages and members reported through join/member updates.
-- Show known members, current administrators, group owner and live group statistics.
-- Save a custom group invite URL with `/setlink`.
-- Export the bot's recorded directory as CSV with `/export`.
-- Paginated member list and inline navigation.
+- Inline-button welcome menu with **Send application to join Fytergram**.
+- Applicants send one text message or one photo with a caption.
+- Applications are delivered privately to the bot owner, Fytergram group owner, and current Telegram group administrators.
+- Reviewers can accept or decline using inline buttons.
+- Accepted applicants receive the Fytergram invitation link.
+- Member directory poster with profile photos and names for members the bot has recorded.
+- Tracks members when they join or interact in the group.
 
-> Telegram does not provide bots with an endpoint to download the complete historical member list. The directory grows as members join or interact after the bot is added. The bot must be an administrator to reliably receive `chat_member` updates. It cannot recover members it never observed.
->
-> Telegram Bot API does not provide a setting for custom inline-keyboard button colors. This bot uses emoji, concise labels and a structured layout; the Telegram client controls button appearance.
+## Fixed Fytergram settings
+- Group: Fytergram
+- Group ID: `-1006078927572` (Telegram supergroup ID format)
+- Bot owner/reviewer: `8032922682`
+- Group owner/reviewer: `7614288863`
+- Invite link: `https://t.me/+-CNcN1DQbc45NjFl`
 
 ## Setup
-1. Create a bot with Telegram's BotFather and copy its token.
+1. Create a Telegram bot with BotFather and copy its token.
 2. Copy `.env.example` to `.env` and set `BOT_TOKEN`.
 3. Install Python 3.10+ and dependencies:
-
    ```bash
    python -m venv .venv
    . .venv/bin/activate
    pip install -r requirements.txt
    ```
-4. Run:
+4. Run `python bot.py`.
+5. Add the bot to Fytergram and promote it to administrator. Enable permission to invite users if you want it to approve Telegram join requests in future extensions.
+6. The bot owner, group owner, and each admin must open the bot and press `/start` once so Telegram allows private notifications.
 
-   ```bash
-   python bot.py
-   ```
-5. Add the bot to your group and promote it to administrator. Enable permission to invite users if you want it to create an invite link automatically.
+## Important Telegram limitations
+- The bot discovers current group administrators dynamically. When the group owner promotes someone to a Telegram admin, that person is included in the next application's reviewer list automatically.
+- Telegram bots cannot retrieve a complete historical member list. The poster includes members the bot has observed since it was added; it cannot show profiles for unknown members.
+- Accepting an application sends the applicant the configured invitation link. It does not itself add them to the group.
+- The configured group ID uses Telegram's supergroup form, `-1006078927572`. Verify this matches the actual chat ID in the bot logs before launch.
 
-## Commands
-- `/start` — bot help (private chat) or group menu
-- `/help` — command list
-- `/welcome` — show the welcome/menu preview in the group
-- `/members` — browse members recorded by the bot
-- `/admins` — show current administrators
-- `/owner` — show group owner
-- `/stats` — group statistics
-- `/setlink https://t.me/...` — save the group's invite link (admins only)
-- `/export` — export recorded members as CSV (admins only)
-
-## Notes
-- Add the bot as an administrator for dependable join tracking and welcome messages.
-- In BotFather, disable privacy mode if you want the bot to record members who send ordinary group messages. Join tracking via `chat_member` still requires admin status and the appropriate update subscription, configured in this bot.
-- SQLite data is stored at `data/members.sqlite3` by default.
+## Storage
+SQLite database: `data/fytergram.sqlite3`.
