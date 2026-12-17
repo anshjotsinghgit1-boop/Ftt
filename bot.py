@@ -630,8 +630,8 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         try:
             poster, page, total_pages, total_count = await member_poster(bot, page)
             caption = (
-                "FYTERGRAM MEMBERS 💜\\n"
-                f"Registered profiles: {total_count}\\n"
+                "FYTERGRAM MEMBERS 💜\n"
+                f"Registered profiles: {total_count}\n"
                 "GROUP MEMBER = currently in group · LEFT GROUP = previously joined · BOT REGISTERED = started the bot only."
             )
             await query.message.answer_photo(
