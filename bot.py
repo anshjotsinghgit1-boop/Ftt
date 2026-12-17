@@ -75,7 +75,38 @@ async def init_db():
         CREATE TABLE IF NOT EXISTS sessions(
           user_id INTEGER PRIMARY KEY, awaiting_application INTEGER DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS bot_users(
+          user_id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT,
+          username TEXT, photo_file_id TEXT, started_at TEXT NOT NULL,
+          last_updated TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS directory_exclusions(
+          user_id INTEGER PRIMARY KEY, removed_at TEXT NOT NULL
+        );
         """)
+        await db.commit()
+
+
+async def save_bot_user(bot: Bot, user):
+    photo_id = None
+    try:
+        photos = await bot.get_user_profile_photos(user.id, limit=1)
+        if photos.total_count and photos.photos and photos.photos[0]:
+            photo_id = photos.photos[0][-1].file_id
+    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+        log.info("Could not fetch profile photo for %s: %s", user.id, exc)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("""
+        INSERT INTO bot_users(user_id,first_name,last_name,username,photo_file_id,started_at,last_updated)
+        VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          first_name=excluded.first_name,last_name=excluded.last_name,
+          username=excluded.username,
+          photo_file_id=COALESCE(excluded.photo_file_id,bot_users.photo_file_id),
+          last_updated=excluded.last_updated
+        """, (user.id, user.first_name or "", user.last_name or "",
+              user.username or "", photo_id, now, now))
         await db.commit()
 
 
@@ -226,8 +257,9 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
 async def member_poster(bot: Bot) -> BufferedInputFile:
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
-          SELECT user_id,first_name,last_name,username FROM members
-          WHERE status != 'left' ORDER BY first_name COLLATE NOCASE LIMIT 48
+          SELECT user_id,first_name,last_name,username,status FROM members
+          WHERE user_id NOT IN (SELECT user_id FROM directory_exclusions)
+          ORDER BY first_name COLLATE NOCASE LIMIT 48
         """)
         members = await cur.fetchall()
         await cur.close()
@@ -247,7 +279,7 @@ async def member_poster(bot: Bot) -> BufferedInputFile:
     draw.text((width // 2, 132), f"COMMUNITY MEMBERS  •  {len(members)} RECORDED", font=small_font, fill="#b9a9ff", anchor="mm")
     if not members:
         draw.text((width // 2, 260), "Member directory is building as members join or interact.", font=name_font, fill="#ffffff", anchor="mm")
-    for i, (uid, first, last, username) in enumerate(members):
+    for i, (uid, first, last, username, member_status) in enumerate(members):
         x = 35 + (i % cols) * (card_w + 18)
         y = 190 + (i // cols) * (card_h + gap)
         draw.rounded_rectangle((x, y, x + card_w, y + card_h), radius=22, fill="#211a42", outline="#51418a", width=2)
@@ -272,16 +304,21 @@ async def member_poster(bot: Bot) -> BufferedInputFile:
             draw.text((x + 130, y + 74), initials, font=name_font, fill="#ffffff", anchor="mm")
         full = " ".join(v for v in (first, last) if v) or (f"@{username}" if username else str(uid))
         draw.text((x + card_w // 2, y + 157), full[:22], font=name_font, fill="#ffffff", anchor="mm")
-        draw.text((x + card_w // 2, y + 194), f"@{username}" if username else f"ID {uid}", font=small_font, fill="#b9a9ff", anchor="mm")
+        handle = f"@{username}" if username else f"ID {uid}"
+        state = "LEFT GROUP" if member_status in ("left", "kicked") else "GROUP MEMBER"
+        draw.text((x + card_w // 2, y + 190), handle[:24], font=small_font, fill="#b9a9ff", anchor="mm")
+        draw.text((x + card_w // 2, y + 214), state, font=small_font, fill="#ff9b9b" if state == "LEFT GROUP" else "#8ce0b0", anchor="mm")
     out = io.BytesIO()
     canvas.save(out, format="PNG", optimize=True)
     return BufferedInputFile(out.getvalue(), filename="fytergram_members.png")
 
 
 async def start_handler(message: Message):
+    await save_bot_user(message.bot, message.from_user)
     await message.answer(
         "💜 <b>WELCOME TO FYTERGRAM</b>\n\n"
-        "A community built around its members. Use the buttons below to apply or explore.",
+        "A community built around its members. Submit an application to be reviewed by the owner and current admins. "
+        "If accepted, you will receive the group join link. You can also explore the member directory below.",
         reply_markup=main_menu(),
     )
 
@@ -331,14 +368,43 @@ async def track_group_message(message: Message):
     await save_member(message.from_user)
 
 
-async def chat_member_handler(event: ChatMemberUpdated):
+async def chat_member_handler(event: ChatMemberUpdated, bot: Bot):
     if event.chat.id != GROUP_ID:
         return
     user = event.new_chat_member.user
     if user.is_bot:
         return
-    status = event.new_chat_member.status
-    await save_member(user, status.value)
+    old_status = event.old_chat_member.status
+    new_status = event.new_chat_member.status
+    # Keep directory records independent from Telegram group membership.
+    await save_member(user, new_status.value)
+    leaving = new_status in (ChatMemberStatus.LEFT, ChatMemberStatus.KICKED)
+    was_member = old_status in (
+        ChatMemberStatus.MEMBER, ChatMemberStatus.ADMINISTRATOR,
+        ChatMemberStatus.CREATOR, ChatMemberStatus.RESTRICTED,
+    )
+    if leaving and was_member:
+        async with aiosqlite.connect(DB_PATH) as db:
+            cur = await db.execute("SELECT 1 FROM members WHERE user_id=?", (user.id,))
+            recorded = await cur.fetchone()
+            await cur.close()
+        if recorded:
+            display = esc(name_of(user))
+            handle = f"@{esc(user.username)}" if user.username else "No username"
+            notice = (
+                "🚪 <b>FYTERGRAM MEMBER LEFT THE GROUP</b>\n\n"
+                f"👤 Member: <a href=\"tg://user?id={user.id}\">{display}</a>\n"
+                f"🔗 Username: {handle}\n"
+                f"🆔 Telegram ID: <code>{user.id}</code>\n"
+                "📋 Directory record: <b>Still retained</b>\n"
+                "👥 Group status: <b>Left group</b>\n\n"
+                "The directory and group membership are tracked separately."
+            )
+            for reviewer_id in await reviewers(bot):
+                try:
+                    await bot.send_message(reviewer_id, notice)
+                except (TelegramForbiddenError, TelegramBadRequest) as exc:
+                    log.info("Could not send member-left alert to %s: %s", reviewer_id, exc)
 
 
 async def join_request_handler(event: ChatJoinRequest, bot: Bot):
@@ -377,6 +443,7 @@ async def private_message_handler(message: Message, bot: Bot):
     user = message.from_user
     if not user or user.is_bot:
         return
+    await save_bot_user(bot, user)
     if await is_waiting(user.id):
         await send_application(bot, message)
     else:
