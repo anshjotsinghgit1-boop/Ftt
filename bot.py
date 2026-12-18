@@ -357,17 +357,25 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
             )
     except (TelegramForbiddenError, TelegramBadRequest):
         pass
-    try:
-        if query.message:
-            await query.message.edit_reply_markup(reply_markup=None)
-    except TelegramBadRequest:
-        pass
     await query.answer("Decision saved.")
     if query.message:
-        await query.message.answer(
-            f"Application #{app_number if app_number is not None else 'legacy'} for <a href=\"tg://user?id={user_id}\">{esc(applicant_name)}</a>: <b>{new_status.upper()}</b> "
-            f"by <a href=\"tg://user?id={reviewer}\">reviewer</a>."
+        result_line = (
+            f"\n\nApplication #{app_number if app_number is not None else 'legacy'}: "
+            f"<b>{new_status.upper()}</b> by <a href=\"tg://user?id={reviewer}\">reviewer</a>."
         )
+        try:
+            if query.message.photo:
+                await query.message.edit_caption(
+                    caption=(query.message.caption or "") + result_line,
+                    reply_markup=None,
+                )
+            else:
+                await query.message.edit_text(
+                    (query.message.text or "") + result_line,
+                    reply_markup=None,
+                )
+        except TelegramBadRequest:
+            pass
 
 
 async def sync_accepted_members(bot: Bot):
@@ -843,11 +851,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         origin_id = message.message_id
         try:
             await message.edit_text(
-                "💜 <b>FYTERGRAM MEMBERS</b>\nThe directory is displayed below.",
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="↩️ Back to menu", callback_data="home", style="primary")],
-                    [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
-                ]),
+                "💜 <b>FYTERGRAM MEMBERS</b>\nThe directory is displayed in the image below."
             )
             poster, page, total_pages, total_count = await member_poster(bot, 0)
             await bot.send_photo(
@@ -1133,12 +1137,21 @@ async def private_message_handler(message: Message, bot: Bot):
     allowed = user.id in await reviewers(bot)
     can_leave = await has_accepted_membership(bot, user.id)
     if allowed and await is_member_searching(user.id):
+        prompt_message_id = await get_member_search_prompt(user.id)
         await set_member_search(user.id, False)
         term = (message.text or "").strip()
         if term:
-            await show_member_search(message, bot, term)
-        else:
-            await message.answer("Search cancelled.", reply_markup=owner_menu(can_leave=can_leave))
+            await show_member_search(message, bot, term, prompt_message_id)
+        elif prompt_message_id:
+            await bot.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=prompt_message_id,
+                text="Search cancelled.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="↩️ Back to Manage Members", callback_data="manage", style="primary")],
+                    [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+                ]),
+            )
     elif await is_waiting(user.id):
         await send_application(bot, message)
     elif allowed:
