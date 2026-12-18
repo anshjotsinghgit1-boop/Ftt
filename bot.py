@@ -16,7 +16,7 @@ from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BufferedInputFile, CallbackQuery, ChatMemberUpdated, InlineKeyboardButton,
-    InlineKeyboardMarkup, Message, ChatJoinRequest, MessageEntity,
+    InlineKeyboardMarkup, Message, ChatJoinRequest, MessageEntity, InputMediaPhoto,
 )
 from aiogram.enums import MessageEntityType
 from dotenv import load_dotenv
@@ -55,6 +55,7 @@ def main_menu(can_leave: bool = False) -> InlineKeyboardMarkup:
         [first_button],
         [InlineKeyboardButton(text="FYTERS", callback_data="poster", style="primary", icon_custom_emoji_id="5294367118756684504")],
         [InlineKeyboardButton(text="ℹ️ About Fytergram", callback_data="about")],
+        [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
     ])
 
 
@@ -66,6 +67,7 @@ def owner_menu(can_leave: bool = False) -> InlineKeyboardMarkup:
     ]
     if can_leave:
         rows.insert(0, [InlineKeyboardButton(text="🚪 LEAVE FG", callback_data="leave:confirm", style="danger")])
+    rows.append([InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -93,7 +95,8 @@ async def init_db():
         );
         CREATE TABLE IF NOT EXISTS sessions(
           user_id INTEGER PRIMARY KEY, awaiting_application INTEGER DEFAULT 0,
-          awaiting_member_search INTEGER DEFAULT 0
+          awaiting_member_search INTEGER DEFAULT 0,
+          search_prompt_message_id INTEGER
         );
         CREATE TABLE IF NOT EXISTS bot_users(
           user_id INTEGER PRIMARY KEY, first_name TEXT, last_name TEXT,
@@ -115,6 +118,8 @@ async def init_db():
         columns = await (await db.execute("PRAGMA table_info(sessions)")).fetchall()
         if "awaiting_member_search" not in {row[1] for row in columns}:
             await db.execute("ALTER TABLE sessions ADD COLUMN awaiting_member_search INTEGER DEFAULT 0")
+        if "search_prompt_message_id" not in {row[1] for row in columns}:
+            await db.execute("ALTER TABLE sessions ADD COLUMN search_prompt_message_id INTEGER")
         await db.commit()
 
 
@@ -171,14 +176,24 @@ async def is_waiting(user_id: int) -> bool:
     return bool(row and row[0])
 
 
-async def set_member_search(user_id: int, waiting: bool):
+async def set_member_search(user_id: int, waiting: bool, prompt_message_id: int | None = None):
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("""
-        INSERT INTO sessions(user_id,awaiting_application,awaiting_member_search)
-        VALUES(?,0,?)
-        ON CONFLICT(user_id) DO UPDATE SET awaiting_member_search=excluded.awaiting_member_search
-        """, (user_id, int(waiting)))
+        INSERT INTO sessions(user_id,awaiting_application,awaiting_member_search,search_prompt_message_id)
+        VALUES(?,0,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          awaiting_member_search=excluded.awaiting_member_search,
+          search_prompt_message_id=excluded.search_prompt_message_id
+        """, (user_id, int(waiting), prompt_message_id if waiting else None))
         await db.commit()
+
+
+async def get_member_search_prompt(user_id: int) -> int | None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT search_prompt_message_id FROM sessions WHERE user_id=?", (user_id,))
+        row = await cur.fetchone()
+        await cur.close()
+    return row[0] if row and row[0] else None
 
 
 async def is_member_searching(user_id: int) -> bool:
@@ -390,16 +405,18 @@ async def sync_accepted_members(bot: Bot):
     log.info("Directory sync: added/updated %s accepted applicants", len(accepted_users))
 
 
-def poster_navigation(page: int, total_pages: int) -> InlineKeyboardMarkup | None:
-    if total_pages <= 1:
-        return None
-    buttons = []
+def poster_navigation(page: int, total_pages: int, origin_id: int) -> InlineKeyboardMarkup:
+    nav = []
     if page > 0:
-        buttons.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"poster:{page-1}", style="primary"))
-    buttons.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="poster:noop"))
+        nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=f"poster:{page-1}:{origin_id}", style="primary"))
+    nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}", callback_data="poster:noop"))
     if page + 1 < total_pages:
-        buttons.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"poster:{page+1}", style="primary"))
-    return InlineKeyboardMarkup(inline_keyboard=[buttons])
+        nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"poster:{page+1}:{origin_id}", style="primary"))
+    return InlineKeyboardMarkup(inline_keyboard=[
+        nav,
+        [InlineKeyboardButton(text="↩️ Back to menu", callback_data=f"poster:back:{origin_id}", style="primary")],
+        [InlineKeyboardButton(text="✖️ Close", callback_data=f"poster:close:{origin_id}", style="danger")],
+    ])
 
 
 async def member_poster(bot: Bot, page: int = 0):
@@ -540,7 +557,7 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
         if len(display) > 30:
             display = display[:27] + "..."
         action = "restore" if excluded else "select"
-        buttons.append([InlineKeyboardButton(text=f"{offset}. {display}", callback_data=f"manage:{action}:{uid}", style=("success" if excluded else "primary"))])
+        buttons.append([InlineKeyboardButton(text=f"{offset}. {display}", callback_data=(f"manage:excludedselect:{uid}" if excluded else f"manage:select:{uid}"), style=("success" if excluded else "primary"))])
     if pages > 1:
         nav = []
         if page:
@@ -560,11 +577,13 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
         ])
     if not shown:
         title += "\n\nNo members found."
-    buttons.append([InlineKeyboardButton(text="✖️ Close", callback_data="manage:cancelled", style="danger")])
-    await message.answer(title, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+    if not excluded:
+        buttons.append([InlineKeyboardButton(text="↩️ Back to menu", callback_data="home", style="primary")])
+    buttons.append([InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")])
+    await message.edit_text(title, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
 
-async def show_member_actions(message: Message, bot: Bot, uid: int):
+async def show_member_actions(message: Message, bot: Bot, uid: int, excluded_view: bool = False):
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
             SELECT COALESCE(b.first_name,m.first_name,''),COALESCE(b.last_name,m.last_name,''),
@@ -583,24 +602,27 @@ async def show_member_actions(message: Message, bot: Bot, uid: int):
         name = "@" + row[2]
     name = name or "Telegram profile"
     group_state = await group_membership_label(bot, uid)
-    if excluded:
+    if excluded or excluded_view:
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="♻️ Restore to Directory", callback_data=f"manage:restore:{uid}", style="success")],
-            [InlineKeyboardButton(text="↩️ Back", callback_data="manage")],
+            [InlineKeyboardButton(text="↩️ Back", callback_data="manage:excluded")],
+            [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
         ])
     else:
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🗑 Remove from Directory", callback_data=f"manage:remove:{uid}", style="danger")],
-            [InlineKeyboardButton(text="↩️ Back", callback_data="manage")],
+            [InlineKeyboardButton(text="🚫 Remove from Telegram group", callback_data=f"manage:groupask:{uid}", style="danger")],
+            [InlineKeyboardButton(text="↩️ Back", callback_data="manage", style="primary")],
+            [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
         ])
-    await message.answer(
+    await message.edit_text(
         f"👤 <a href=\"tg://user?id={uid}\"><b>{esc(name)}</b></a>\n{esc(group_state)}\n\n"
         "This profile is linked to the person's Telegram account.",
         reply_markup=kb,
     )
 
 
-async def show_member_search(message: Message, bot: Bot, term: str):
+async def show_member_search(message: Message, bot: Bot, term: str, prompt_message_id: int | None = None):
     await sync_accepted_members(bot)
     like = f"%{term.lstrip('@')}%"
     async with aiosqlite.connect(DB_PATH) as db:
@@ -636,11 +658,23 @@ async def show_member_search(message: Message, bot: Bot, term: str):
         display = " ".join(x for x in (first, last) if x) or (f"@{username}" if username else "Telegram profile")
         action = "restore" if excluded else "select"
         buttons.append([InlineKeyboardButton(text=("♻️ " if excluded else "👤 ") + display[:40], callback_data=f"manage:{action}:{uid}", style=("success" if excluded else "primary"))])
-    buttons.append([InlineKeyboardButton(text="↩️ Back", callback_data="manage")])
-    await message.answer(
-        f"🔎 <b>Search results</b> for <code>{esc(term)}</code>\nFound: {len(rows)} (maximum 20 shown).",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
-    )
+    buttons.extend([
+        [InlineKeyboardButton(text="↩️ Back", callback_data="manage", style="primary")],
+        [InlineKeyboardButton(text="↩️ Main menu", callback_data="home")],
+        [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+    ])
+    try:
+        await bot.edit_message_text(
+            chat_id=message.chat.id,
+            message_id=prompt_message_id or message.message_id,
+            text=f"🔎 <b>Search results</b> for <code>{esc(term)}</code>\nFound: {len(rows)} (maximum 20 shown).",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        )
+    except TelegramBadRequest:
+        await message.answer(
+            f"🔎 <b>Search results</b> for <code>{esc(term)}</code>\nFound: {len(rows)} (maximum 20 shown).",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        )
 
 async def start_handler(message: Message):
     user = message.from_user
