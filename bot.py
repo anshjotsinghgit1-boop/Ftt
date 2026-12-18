@@ -1055,8 +1055,9 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
     elif data == "about":
         await query.answer()
         await message.edit_text(
-            "💜 <b>About Fytergram</b>\n\n"
-            "Tap <b>Send application</b> to apply. The group owner and current administrators review applications.",
+            "💜 <b>About Fytergram</b>\n"
+            "<code>6136441301618403352</code>\n\n"
+            "Fytergram was built by <a href=\"https://t.me/Abymachuda\">Ishani</a>.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="↩️ Back to menu", callback_data="home", style="primary")],
                 [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
