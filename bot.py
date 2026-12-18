@@ -779,10 +779,18 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         return
 
     if data == "home":
+        if await is_waiting(query.from_user.id):
+            await set_waiting(query.from_user.id, False)
+        if await is_member_searching(query.from_user.id):
+            await set_member_search(query.from_user.id, False)
         await query.answer()
         await show_home(message, bot, query.from_user.id)
 
     elif data == "close":
+        if await is_waiting(query.from_user.id):
+            await set_waiting(query.from_user.id, False)
+        if await is_member_searching(query.from_user.id):
+            await set_member_search(query.from_user.id, False)
         await query.answer("Closed.")
         try:
             await message.edit_text("Closed.", reply_markup=None)
