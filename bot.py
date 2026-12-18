@@ -72,10 +72,13 @@ def owner_menu(can_leave: bool = False) -> InlineKeyboardMarkup:
 
 
 def review_keyboard(app_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Accept", callback_data=f"review:yes:{app_id}", style="success"),
-        InlineKeyboardButton(text="❌ Decline", callback_data=f"review:no:{app_id}", style="danger"),
-    ]])
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="✅ Accept", callback_data=f"review:yes:{app_id}", style="success"),
+            InlineKeyboardButton(text="❌ Decline", callback_data=f"review:no:{app_id}", style="danger"),
+        ],
+        [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+    ])
 
 
 async def init_db():
@@ -367,12 +370,16 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
             if query.message.photo:
                 await query.message.edit_caption(
                     caption=(query.message.caption or "") + result_line,
-                    reply_markup=None,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                        [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")]
+                    ]),
                 )
             else:
                 await query.message.edit_text(
                     (query.message.text or "") + result_line,
-                    reply_markup=None,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                        [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")]
+                    ]),
                 )
         except TelegramBadRequest:
             pass
@@ -570,7 +577,7 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
         nav = []
         if page:
             nav.append(InlineKeyboardButton(text="⬅️ Previous", callback_data=(f"manage:excludedpage:{page-1}" if excluded else f"manage:page:{page-1}"), style="primary"))
-        nav.append(InlineKeyboardButton(text=f"{page+1}/{pages}", callback_data="manage:cancelled"))
+        nav.append(InlineKeyboardButton(text=f"{page+1}/{pages}", callback_data="manage:noop"))
         if page + 1 < pages:
             nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=(f"manage:excludedpage:{page+1}" if excluded else f"manage:page:{page+1}"), style="primary"))
         buttons.append(nav)
@@ -930,6 +937,9 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         else:
             page = int(data.rsplit(":", 1)[1]) if data.startswith("manage:page:") else 0
             await show_manage_list(message, bot, page)
+
+    elif data == "manage:noop":
+        await query.answer()
 
     elif data == "manage:search":
         if query.from_user.id not in await reviewers(bot):
