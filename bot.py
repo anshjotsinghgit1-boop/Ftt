@@ -45,9 +45,35 @@ def name_of(user) -> str:
     )
 
 
+
+def welcome_message():
+    text = (
+        "WELCOME TO FYTERGRAM 💜\n\n"
+        "SUBMIT AN APPLICATION TO JOIN 💜\n"
+        "BAKI DOGLE LOG STAY AWAY 💜"
+    )
+    emoji_ids = (
+        "5848256284616297541",
+        "5449659559788443034",
+        "5395755821848083159",
+    )
+    entities = []
+    search_from = 0
+    for emoji_id in emoji_ids:
+        offset = text.index("💜", search_from)
+        entities.append(MessageEntity(
+            type=MessageEntityType.CUSTOM_EMOJI,
+            offset=offset,
+            length=2,
+            custom_emoji_id=emoji_id,
+        ))
+        search_from = offset + 2
+    return text, entities
+
+
 def main_menu(can_leave: bool = False) -> InlineKeyboardMarkup:
     first_button = (
-        InlineKeyboardButton(text="🚪 LEAVE FG", callback_data="leave:confirm", style="danger")
+        InlineKeyboardButton(text="🚪 LEAVE DIRECTORY", callback_data="leave:confirm", style="danger")
         if can_leave else
         InlineKeyboardButton(text="📝 Send application to join Fytergram", callback_data="apply", style="primary")
     )
@@ -747,10 +773,11 @@ async def show_home(message: Message, bot: Bot, user_id: int):
             reply_markup=owner_menu(can_leave=can_leave),
         )
     else:
+        welcome_text, welcome_entities = welcome_message()
         await message.edit_text(
-            "WELCOME TO FYTERGRAM 💜\n\n"
-            "SUBMIT AN APPLICATION TO JOIN 💜\n"
-            "BAKI DOGLE LOG STAY AWAY 💜",
+            welcome_text,
+            entities=welcome_entities,
+            parse_mode=None,
             reply_markup=main_menu(can_leave=can_leave),
         )
 
@@ -815,7 +842,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             "Your profile will be hidden from the bot's FYTERS list. "
             "You will remain in the actual Fytergram Telegram group.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="Yes, leave bot list", callback_data="leave:yes", style="danger")],
+                [InlineKeyboardButton(text="Yes, hide my directory profile", callback_data="leave:yes", style="danger")],
                 [InlineKeyboardButton(text="↩️ Back", callback_data="home", style="primary")],
                 [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
             ]),
@@ -880,14 +907,20 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             pass
         try:
             if data.startswith("poster:back:"):
+                is_reviewer = query.from_user.id in await reviewers(bot)
+                if is_reviewer:
+                    back_text = "WELCOME OWNER 💜\n\nYou can review applications and manage members."
+                    back_entities = None
+                else:
+                    back_text, back_entities = welcome_message()
                 await bot.edit_message_text(
                     chat_id=message.chat.id,
                     message_id=origin_id,
-                    text=("WELCOME OWNER 💜\n\nYou can review applications and manage members."
-                          if query.from_user.id in await reviewers(bot)
-                          else "WELCOME TO FYTERGRAM 💜\n\nSUBMIT AN APPLICATION TO JOIN 💜\nBAKI DOGLE LOG STAY AWAY 💜"),
+                    text=back_text,
+                    entities=back_entities,
+                    parse_mode=None,
                     reply_markup=(owner_menu(can_leave=await has_accepted_application(bot, query.from_user.id))
-                                  if query.from_user.id in await reviewers(bot)
+                                  if is_reviewer
                                   else main_menu(can_leave=await has_accepted_application(bot, query.from_user.id))),
                 )
             else:
