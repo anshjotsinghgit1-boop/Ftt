@@ -41,7 +41,7 @@ def esc(value: str | None) -> str:
 
 def name_of(user) -> str:
     return " ".join(x for x in (user.first_name, user.last_name) if x) or (
-        f"@{user.username}" if user.username else str(user.id)
+        f"@{user.username}" if user.username else "Telegram profile"
     )
 
 
@@ -471,7 +471,7 @@ async def member_poster(bot: Bot, page: int = 0):
             draw.ellipse((x + 74, y + 18, x + 186, y + 130), fill="#55438e")
             initials = "".join(part[0] for part in (first + " " + last).split() if part)[:2].upper() or "?"
             draw.text((x + 130, y + 74), initials, font=name_font, fill="#ffffff", anchor="mm")
-        full = " ".join(v for v in (first, last) if v) or (f"@{username}" if username else str(uid))
+        full = " ".join(v for v in (first, last) if v) or (f"@{username}" if username else "Telegram profile")
         draw.text((x + card_w // 2, y + 157), full[:22], font=name_font, fill="#ffffff", anchor="mm")
         handle = f"@{username}" if username else f"ID {uid}"
         if member_status == "bot_registered":
@@ -533,7 +533,7 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
     shown = rows[page * page_size:(page + 1) * page_size]
     buttons = []
     for offset, (uid, first, last, username) in enumerate(shown, start=page * page_size + 1):
-        display = " ".join(x for x in (first, last) if x) or (f"@{username}" if username else str(uid))
+        display = " ".join(x for x in (first, last) if x) or (f"@{username}" if username else "Telegram profile")
         if len(display) > 30:
             display = display[:27] + "..."
         action = "restore" if excluded else "select"
@@ -578,7 +578,7 @@ async def show_member_actions(message: Message, bot: Bot, uid: int):
     name = " ".join(x for x in (row[0], row[1]) if x) if row else ""
     if not name and row and row[2]:
         name = "@" + row[2]
-    name = name or str(uid)
+    name = name or "Telegram profile"
     group_state = await group_membership_label(bot, uid)
     if excluded:
         kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -859,14 +859,14 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             await db.execute("DELETE FROM directory_exclusions WHERE user_id=?", (uid,))
             await db.commit()
         await query.answer("Member restored.")
-        await query.message.answer(f"✅ User <code>{uid}</code> is visible in the directory again.", reply_markup=manage_menu_keyboard())
+        await query.message.answer(f"✅ <a href=\"tg://user?id={uid}\">Member</a> is visible in the directory again.", reply_markup=manage_menu_keyboard())
     elif data.startswith("manage:groupask:"):
         if not is_owner(query.from_user.id):
             await query.answer("Only Fytergram owners can remove members from the group.", show_alert=True)
             return
         uid = int(data.rsplit(":", 1)[1])
         await query.answer()
-        await query.message.answer(f"⚠️ Confirm removal of <code>{uid}</code> from the Fytergram group?", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        await query.message.answer(f"⚠️ Confirm removal of <a href=\"tg://user?id={uid}\">this member</a> from the Fytergram group?", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="Yes, remove from group", callback_data=f"manage:groupremove:{uid}", style="danger")],
             [InlineKeyboardButton(text="Cancel", callback_data=f"manage:select:{uid}")],
         ]))
@@ -886,7 +886,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             await bot.ban_chat_member(GROUP_ID, uid)
             await bot.unban_chat_member(GROUP_ID, uid)
             await query.answer("Member removed from group.")
-            await query.message.answer(f"✅ User <code>{uid}</code> was removed from the group. Their directory exclusion remains.")
+            await query.message.answer(f"✅ <a href=\"tg://user?id={uid}\">Member</a> was removed from the group. Their directory exclusion remains.")
         except (TelegramBadRequest, TelegramForbiddenError) as exc:
             log.warning("Group removal failed for %s: %s", uid, exc)
             await query.answer("Could not remove user. Check the bot's administrator permissions.", show_alert=True)
@@ -936,7 +936,6 @@ async def chat_member_handler(event: ChatMemberUpdated, bot: Bot):
                 "🚪 <b>FYTERGRAM MEMBER LEFT THE GROUP</b>\n\n"
                 f"👤 Member: <a href=\"tg://user?id={user.id}\">{display}</a>\n"
                 f"🔗 Username: {handle}\n"
-                f"🆔 Telegram ID: <code>{user.id}</code>\n"
                 "📋 Directory record: <b>Still retained</b>\n"
                 "👥 Group status: <b>Left group</b>\n\n"
                 "The directory and group membership are tracked separately."
