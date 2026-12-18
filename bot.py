@@ -68,7 +68,7 @@ def welcome_message():
             length=2,
             custom_emoji_id=emoji_id,
         ))
-        search_from = offset + 2
+        search_from = codepoint_offset + 1
     return text, entities
 
 
