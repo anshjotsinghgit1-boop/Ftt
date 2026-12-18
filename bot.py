@@ -483,6 +483,42 @@ async def member_poster(bot: Bot, page: int = 0):
         all_members = await cur.fetchall()
         await cur.close()
 
+        cur = await db.execute("SELECT user_id FROM directory_exclusions")
+        excluded_ids = {row[0] for row in await cur.fetchall()}
+        await cur.close()
+
+    # Include every current Telegram group admin, even without an accepted application.
+    # Respect a user's explicit choice to hide their profile from the directory.
+    try:
+        group_admins = await bot.get_chat_administrators(GROUP_ID)
+    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+        log.warning("Could not fetch group admins for FYTERS poster: %s", exc)
+        group_admins = []
+
+    member_rows = {row[0]: list(row) for row in all_members}
+    for admin in group_admins:
+        admin_user = admin.user
+        uid = admin_user.id
+        if uid in excluded_ids:
+            continue
+        if uid in member_rows:
+            member_rows[uid][4] = "admin"
+        else:
+            member_rows[uid] = [
+                uid,
+                admin_user.first_name or "",
+                admin_user.last_name or "",
+                admin_user.username or "",
+                "admin",
+                "",
+            ]
+
+    all_members = sorted(
+        member_rows.values(),
+        key=lambda row: (row[5] or "", row[1].casefold(), row[0]),
+        reverse=True,
+    )
+
     page_size = 48
     total_count = len(all_members)
     total_pages = max(1, (total_count + page_size - 1) // page_size)
@@ -530,9 +566,17 @@ async def member_poster(bot: Bot, page: int = 0):
             initials = "".join(part[0] for part in (first + " " + last).split() if part)[:2].upper() or "?"
             draw.text((x + 130, y + 74), initials, font=name_font, fill="#ffffff", anchor="mm")
         full = " ".join(v for v in (first, last) if v) or (f"@{username}" if username else "Telegram profile")
-        draw.text((x + card_w // 2, y + 157), full[:22], font=name_font, fill="#ffffff", anchor="mm")
+        if member_status == "admin":
+            admin_suffix = " (Admin)"
+            max_name_chars = 22 - len(admin_suffix)
+            display_name = full[:max_name_chars].rstrip() + admin_suffix
+        else:
+            display_name = full[:22]
+        draw.text((x + card_w // 2, y + 157), display_name, font=name_font, fill="#ffffff", anchor="mm")
         handle = f"@{username}" if username else f"ID {uid}"
-        if member_status == "bot_registered":
+        if member_status == "admin":
+            state, state_color = "GROUP ADMIN", "#ffcf80"
+        elif member_status == "bot_registered":
             state, state_color = "BOT REGISTERED", "#8dc7ff"
         elif member_status == "approved":
             state, state_color = "APPLICATION ACCEPTED", "#8ce0b0"
