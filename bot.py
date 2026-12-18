@@ -630,7 +630,7 @@ async def show_member_search(message: Message, bot: Bot, term: str):
         await cur.close()
     buttons = []
     for uid, first, last, username, excluded in rows:
-        display = " ".join(x for x in (first, last) if x) or (f"@{username}" if username else str(uid))
+        display = " ".join(x for x in (first, last) if x) or (f"@{username}" if username else "Telegram profile")
         action = "restore" if excluded else "select"
         buttons.append([InlineKeyboardButton(text=("♻️ " if excluded else "👤 ") + display[:40], callback_data=f"manage:{action}:{uid}", style=("success" if excluded else "primary"))])
     buttons.append([InlineKeyboardButton(text="↩️ Back", callback_data="manage")])
