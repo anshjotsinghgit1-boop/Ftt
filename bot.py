@@ -221,7 +221,7 @@ def is_owner(user_id: int) -> bool:
     return user_id in OWNER_IDS
 
 
-async def has_accepted_membership(bot: Bot, user_id: int) -> bool:
+async def has_accepted_application(bot: Bot, user_id: int) -> bool:
     """Accepted application grants directory eligibility regardless of group membership."""
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
@@ -373,7 +373,7 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
 
 
 async def sync_accepted_members(bot: Bot):
-    """Ensure every applicant whose latest application is accepted appears in the directory."""
+    """Ensure every applicant with an accepted application appears in the directory."""
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
           SELECT a.user_id,
@@ -680,7 +680,7 @@ async def start_handler(message: Message):
     if not user:
         return
     await save_bot_user(message.bot, user)
-    can_leave = await has_accepted_membership(message.bot, user.id)
+    can_leave = await has_accepted_application(message.bot, user.id)
     if user.id in await reviewers(message.bot):
         welcome_owner_text = (
             "WELCOME OWNER 💜\n\n"
@@ -740,7 +740,7 @@ async def group_start(message: Message):
 
 
 async def show_home(message: Message, bot: Bot, user_id: int):
-    can_leave = await has_accepted_membership(bot, user_id)
+    can_leave = await has_accepted_application(bot, user_id)
     if user_id in await reviewers(bot):
         await message.edit_text(
             "WELCOME OWNER 💜\n\nYou can review applications and manage members.",
@@ -782,7 +782,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             await message.edit_reply_markup(reply_markup=None)
 
     elif data == "apply":
-        if await has_accepted_membership(bot, query.from_user.id):
+        if await has_accepted_application(bot, query.from_user.id):
             await query.answer("You're already an accepted Fytergram member.", show_alert=True)
             await message.edit_text(
                 "You're already a Fytergram member.",
@@ -806,7 +806,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         )
 
     elif data == "leave:confirm":
-        if not await has_accepted_membership(bot, query.from_user.id):
+        if not await has_accepted_application(bot, query.from_user.id):
             await query.answer("Only users with an accepted application can leave the directory.", show_alert=True)
             return
         await query.answer()
@@ -827,7 +827,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
 
     elif data == "leave:yes":
         user_id = query.from_user.id
-        if not await has_accepted_membership(bot, user_id):
+        if not await has_accepted_application(bot, user_id):
             await query.answer("Only users with an accepted application can leave the directory.", show_alert=True)
             return
         async with aiosqlite.connect(DB_PATH) as db:
@@ -886,9 +886,9 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
                     text=("WELCOME OWNER 💜\n\nYou can review applications and manage members."
                           if query.from_user.id in await reviewers(bot)
                           else "WELCOME TO FYTERGRAM 💜\n\nSUBMIT AN APPLICATION TO JOIN 💜\nBAKI DOGLE LOG STAY AWAY 💜"),
-                    reply_markup=(owner_menu(can_leave=await has_accepted_membership(bot, query.from_user.id))
+                    reply_markup=(owner_menu(can_leave=await has_accepted_application(bot, query.from_user.id))
                                   if query.from_user.id in await reviewers(bot)
-                                  else main_menu(can_leave=await has_accepted_membership(bot, query.from_user.id))),
+                                  else main_menu(can_leave=await has_accepted_application(bot, query.from_user.id))),
                 )
             else:
                 await bot.edit_message_text(
@@ -1136,7 +1136,7 @@ async def private_message_handler(message: Message, bot: Bot):
         return
     await save_bot_user(bot, user)
     allowed = user.id in await reviewers(bot)
-    can_leave = await has_accepted_membership(bot, user.id)
+    can_leave = await has_accepted_application(bot, user.id)
     if allowed and await is_member_searching(user.id):
         prompt_message_id = await get_member_search_prompt(user.id)
         await set_member_search(user.id, False)
