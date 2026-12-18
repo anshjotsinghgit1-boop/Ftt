@@ -28,7 +28,7 @@ DB_PATH = Path(os.getenv("DB_PATH", "data/fytergram.sqlite3"))
 GROUP_ID = int(os.getenv("GROUP_ID", "-1006078927572"))
 BOT_OWNER_ID = 8032922682
 GROUP_OWNER_ID = 7614288863
-OWNER_IDS = {BOT_OWNER_ID, GROUP_OWNER_ID, 8870869172, 8873463049}
+OWNER_IDS = {BOT_OWNER_ID, GROUP_OWNER_ID, 8870869172, 8873463049, 9033860726}
 GROUP_LINK = "https://t.me/+-CNcN1DQbc45NjFl"
 PAGE_SIZE = 8
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
