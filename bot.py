@@ -252,7 +252,15 @@ async def has_accepted_application(bot: Bot, user_id: int) -> bool:
     """Accepted application grants directory eligibility regardless of group membership."""
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
-            "SELECT 1 FROM applications WHERE user_id=? AND status='accepted' LIMIT 1",
+            """
+            SELECT 1
+            FROM applications a
+            WHERE a.user_id=? AND a.status='accepted'
+              AND NOT EXISTS (
+                  SELECT 1 FROM directory_exclusions d WHERE d.user_id=a.user_id
+              )
+            LIMIT 1
+            """,
             (user_id,),
         )
         row = await cur.fetchone()
@@ -354,6 +362,9 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
             "UPDATE applications SET status=?,reviewer_id=?,reviewed_at=? WHERE id=? AND status='pending'",
             (new_status, reviewer, datetime.now(timezone.utc).isoformat(timespec="seconds"), app_id),
         )
+        if decision == "yes":
+            # Rejoining is possible only after a fresh application is accepted.
+            await db.execute("DELETE FROM directory_exclusions WHERE user_id=?", (user_id,))
         await db.commit()
     if decision == "yes":
         await sync_accepted_members(bot)
