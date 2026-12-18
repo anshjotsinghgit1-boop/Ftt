@@ -88,7 +88,8 @@ async def init_db():
           id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
           applicant_name TEXT NOT NULL, username TEXT, message TEXT,
           photo_file_id TEXT, status TEXT DEFAULT 'pending',
-          created_at TEXT NOT NULL, reviewer_id INTEGER, reviewed_at TEXT
+          created_at TEXT NOT NULL, reviewer_id INTEGER, reviewed_at TEXT,
+          application_number INTEGER
         );
         CREATE TABLE IF NOT EXISTS sessions(
           user_id INTEGER PRIMARY KEY, awaiting_application INTEGER DEFAULT 0,
@@ -102,7 +103,15 @@ async def init_db():
         CREATE TABLE IF NOT EXISTS directory_exclusions(
           user_id INTEGER PRIMARY KEY, removed_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS application_sequence(
+          singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+          next_number INTEGER NOT NULL
+        );
+        INSERT OR IGNORE INTO application_sequence(singleton,next_number) VALUES(1,1);
         """)
+        app_columns = await (await db.execute("PRAGMA table_info(applications)")).fetchall()
+        if "application_number" not in {row[1] for row in app_columns}:
+            await db.execute("ALTER TABLE applications ADD COLUMN application_number INTEGER")
         columns = await (await db.execute("PRAGMA table_info(sessions)")).fetchall()
         if "awaiting_member_search" not in {row[1] for row in columns}:
             await db.execute("ALTER TABLE sessions ADD COLUMN awaiting_member_search INTEGER DEFAULT 0")
@@ -244,23 +253,27 @@ async def send_application(bot: Bot, message: Message):
     text = message.text or message.caption or "(No written message)"
     photo_id = message.photo[-1].file_id if message.photo else None
     async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute("SELECT next_number FROM application_sequence WHERE singleton=1")
+        sequence_row = await cur.fetchone()
+        await cur.close()
+        app_number = sequence_row[0] if sequence_row else 1
+        await db.execute("UPDATE application_sequence SET next_number=? WHERE singleton=1", (app_number + 1,))
         cur = await db.execute("""
-          INSERT INTO applications(user_id,applicant_name,username,message,photo_file_id,created_at)
-          VALUES(?,?,?,?,?,?)
+          INSERT INTO applications(user_id,applicant_name,username,message,photo_file_id,created_at,application_number)
+          VALUES(?,?,?,?,?,?,?)
         """, (user.id, name_of(user), user.username or "", text,
-              photo_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+              photo_id, datetime.now(timezone.utc).isoformat(timespec="seconds"), app_number))
         app_id = cur.lastrowid
         await db.commit()
     await set_waiting(user.id, False)
     card = (
         "📨 <b>NEW FYTERGRAM APPLICATION</b>\n\n"
         f"👤 Applicant: <a href=\"tg://user?id={user.id}\">{esc(name_of(user))}</a>\n"
-        f"🆔 User ID: <code>{user.id}</code>\n"
-        f"🔗 Username: @{esc(user.username) if user.username else 'not set'}\n"
+        f"🔗 Profile: <a href=\"tg://user?id={user.id}\">{'@' + esc(user.username) if user.username else 'Open Telegram profile'}</a>\n"
         "🤖 Bot registration: <b>Registered</b>\n"
         f"👥 Group membership: <b>{esc(membership_label)}</b>\n\n"
         f"💬 <b>Application message</b>\n{esc(text)}\n\n"
-        f"Application: <code>#{app_id}</code>"
+        f"Application: <b>#{app_number}</b>"
     )
     delivered = 0
     for reviewer_id in await reviewers(bot):
@@ -292,14 +305,14 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
         return
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
-            "SELECT user_id,applicant_name,status FROM applications WHERE id=?", (app_id,)
+            "SELECT user_id,applicant_name,status,application_number FROM applications WHERE id=?", (app_id,)
         )
         row = await cur.fetchone()
         await cur.close()
         if not row:
             await query.answer("Application not found.", show_alert=True)
             return
-        user_id, applicant_name, status = row
+        user_id, applicant_name, status, app_number = row
         if status != "pending":
             await query.answer(f"This application was already {status}.", show_alert=True)
             return
@@ -309,6 +322,8 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
             (new_status, reviewer, datetime.now(timezone.utc).isoformat(timespec="seconds"), app_id),
         )
         await db.commit()
+    if decision == "yes":
+        await sync_accepted_members(bot)
     try:
         if decision == "yes":
             await bot.send_message(
@@ -334,8 +349,8 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
     await query.answer("Decision saved.")
     if query.message:
         await query.message.answer(
-            f"Application #{app_id} for {esc(applicant_name)}: <b>{new_status.upper()}</b> "
-            f"by <code>{reviewer}</code>."
+            f"Application #{app_number or app_id} for <a href=\"tg://user?id={user_id}\">{esc(applicant_name)}</a>: <b>{new_status.upper()}</b> "
+            f"by <a href=\"tg://user?id={reviewer}\">reviewer</a>."
         )
 
 
@@ -465,7 +480,7 @@ async def member_poster(bot: Bot, page: int = 0):
             state, state_color = "LEFT GROUP", "#ff9b9b"
         else:
             state, state_color = "GROUP MEMBER", "#8ce0b0"
-        draw.text((x + card_w // 2, y + 190), handle[:24], font=small_font, fill="#b9a9ff", anchor="mm")
+        draw.text((x + card_w // 2, y + 190), ("@" + username if username else "TELEGRAM PROFILE")[:24], font=small_font, fill="#b9a9ff", anchor="mm")
         draw.text((x + card_w // 2, y + 214), state, font=small_font, fill=state_color, anchor="mm")
     out = io.BytesIO()
     canvas.save(out, format="PNG", optimize=True)
@@ -482,6 +497,8 @@ def manage_menu_keyboard() -> InlineKeyboardMarkup:
 
 
 async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: bool = False):
+    if not excluded:
+        await sync_accepted_members(bot)
     async with aiosqlite.connect(DB_PATH) as db:
         if excluded:
             cur = await db.execute("""
@@ -574,13 +591,14 @@ async def show_member_actions(message: Message, bot: Bot, uid: int):
             [InlineKeyboardButton(text="↩️ Back", callback_data="manage")],
         ])
     await message.answer(
-        f"👤 <b>{esc(name)}</b>\n🆔 <code>{uid}</code>\n{esc(group_state)}\n\n"
-        "Directory removal does not remove the person from the Telegram group.",
+        f"👤 <a href=\"tg://user?id={uid}\"><b>{esc(name)}</b></a>\n{esc(group_state)}\n\n"
+        "This profile is linked to the person's Telegram account.",
         reply_markup=kb,
     )
 
 
 async def show_member_search(message: Message, bot: Bot, term: str):
+    await sync_accepted_members(bot)
     like = f"%{term.lstrip('@')}%"
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
@@ -810,12 +828,28 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute("INSERT OR REPLACE INTO directory_exclusions(user_id,removed_at) VALUES(?,?)", (uid, datetime.now(timezone.utc).isoformat(timespec="seconds")))
             await db.commit()
+        group_result = "Group membership was not changed."
+        if uid not in OWNER_IDS:
+            try:
+                target = await bot.get_chat_member(GROUP_ID, uid)
+                if target.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
+                    if target.status not in (ChatMemberStatus.LEFT, ChatMemberStatus.KICKED):
+                        await bot.ban_chat_member(GROUP_ID, uid)
+                        await bot.unban_chat_member(GROUP_ID, uid)
+                    group_result = "The bot also removed them from the group."
+                else:
+                    group_result = "They are a group admin/owner, so the bot did not remove them from the group."
+            except (TelegramBadRequest, TelegramForbiddenError) as exc:
+                log.info("Directory removal succeeded; group removal unavailable for %s: %s", uid, exc)
+                group_result = "Group removal was unavailable; directory removal still succeeded."
         await query.answer("Removed from directory.")
-        await query.message.answer(f"✅ User <code>{uid}</code> hidden from the directory. Group membership is unchanged.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🚫 Remove from Group", callback_data=f"manage:groupask:{uid}", style="danger")],
-            [InlineKeyboardButton(text="↩️ Back to Manage Members", callback_data="manage", style="primary")],
-            [InlineKeyboardButton(text="Cancel", callback_data="manage:cancelled")],
-        ]))
+        await query.message.answer(
+            f"✅ <a href=\"tg://user?id={uid}\">Member</a> hidden from FYTERS. {esc(group_result)}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="↩️ Back to Manage Members", callback_data="manage", style="primary")],
+                [InlineKeyboardButton(text="Cancel", callback_data="manage:cancelled")],
+            ])
+        )
     elif data.startswith("manage:restore:"):
         if query.from_user.id not in await reviewers(bot):
             await query.answer("Not authorized.", show_alert=True)
