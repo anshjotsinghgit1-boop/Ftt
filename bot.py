@@ -340,39 +340,38 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
 
 
 async def sync_accepted_members(bot: Bot):
-    """Recover accepted applicants who are already in the group but whose join update was missed."""
+    """Ensure every applicant whose latest application is accepted appears in the directory."""
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("""
-          SELECT bu.user_id,bu.first_name,bu.last_name,bu.username
-          FROM bot_users bu
-          JOIN applications a ON a.id = (
-            SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id = bu.user_id
+          SELECT a.user_id,
+                 COALESCE(NULLIF(bu.first_name,''), a.applicant_name, '') AS first_name,
+                 COALESCE(bu.last_name,'') AS last_name,
+                 COALESCE(NULLIF(bu.username,''), a.username, '') AS username
+          FROM applications a
+          LEFT JOIN bot_users bu ON bu.user_id = a.user_id
+          WHERE a.id = (
+            SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id = a.user_id
           )
-          WHERE a.status='accepted'
-            AND bu.user_id NOT IN (SELECT user_id FROM directory_exclusions)
+            AND a.status='accepted'
+            AND a.user_id NOT IN (SELECT user_id FROM directory_exclusions)
         """)
         accepted_users = await cur.fetchall()
         await cur.close()
 
-    synced = 0
-    for user_id, first_name, last_name, username in accepted_users:
-        try:
-            chat_member = await bot.get_chat_member(GROUP_ID, user_id)
-            status = chat_member.status
-            is_current_member = status in (
-                ChatMemberStatus.MEMBER,
-                ChatMemberStatus.ADMINISTRATOR,
-                ChatMemberStatus.CREATOR,
-            ) or (
-                status == ChatMemberStatus.RESTRICTED
-                and getattr(chat_member, "is_member", False)
-            )
-            if is_current_member:
-                await save_member(chat_member.user, status.value)
-                synced += 1
-        except (TelegramBadRequest, TelegramForbiddenError) as exc:
-            log.info("Could not sync accepted applicant %s into directory: %s", user_id, exc)
-    log.info("Directory sync: verified %s accepted applicants currently in the group", synced)
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        for user_id, first_name, last_name, username in accepted_users:
+            await db.execute("""
+              INSERT INTO members(user_id,first_name,last_name,username,status,last_seen)
+              VALUES(?,?,?,?,?,?)
+              ON CONFLICT(user_id) DO UPDATE SET
+                first_name=excluded.first_name,
+                last_name=excluded.last_name,
+                username=excluded.username,
+                last_seen=excluded.last_seen
+            """, (user_id, first_name, last_name, username, "approved", now))
+        await db.commit()
+
+    log.info("Directory sync: added/updated %s accepted applicants", len(accepted_users))
 
 
 def poster_navigation(page: int, total_pages: int) -> InlineKeyboardMarkup | None:
@@ -433,7 +432,7 @@ async def member_poster(bot: Bot, page: int = 0):
     draw.text((width // 2, 132), f"COMMUNITY DIRECTORY  •  {total_count} REGISTERED", font=small_font, fill="#b9a9ff", anchor="mm")
     draw.text((width // 2, 158), f"PAGE {page + 1} OF {total_pages}", font=small_font, fill="#8c7cc8", anchor="mm")
     if not members:
-        draw.text((width // 2, 280), "No registered members yet. Users appear after they press /start.", font=name_font, fill="#ffffff", anchor="mm")
+        draw.text((width // 2, 280), "No approved members yet. Users appear after their application is accepted.", font=name_font, fill="#ffffff", anchor="mm")
     for i, (uid, first, last, username, member_status, sort_time) in enumerate(members):
         x = 35 + (i % cols) * (card_w + 18)
         y = 190 + (i // cols) * (card_h + gap)
