@@ -222,28 +222,15 @@ def is_owner(user_id: int) -> bool:
 
 
 async def has_accepted_membership(bot: Bot, user_id: int) -> bool:
+    """Accepted application grants directory eligibility regardless of group membership."""
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute(
-            "SELECT status FROM applications WHERE user_id=? ORDER BY id DESC LIMIT 1",
+            "SELECT 1 FROM applications WHERE user_id=? AND status='accepted' LIMIT 1",
             (user_id,),
         )
         row = await cur.fetchone()
         await cur.close()
-    if not row or row[0] != "accepted":
-        return False
-    try:
-        member = await bot.get_chat_member(GROUP_ID, user_id)
-        return member.status in (
-            ChatMemberStatus.MEMBER,
-            ChatMemberStatus.ADMINISTRATOR,
-            ChatMemberStatus.CREATOR,
-        ) or (
-            member.status == ChatMemberStatus.RESTRICTED
-            and getattr(member, "is_member", False)
-        )
-    except (TelegramBadRequest, TelegramForbiddenError) as exc:
-        log.info("Could not verify accepted membership for %s: %s", user_id, exc)
-        return False
+    return row is not None
 
 
 async def group_membership_label(bot: Bot, user_id: int) -> str:
@@ -395,10 +382,11 @@ async def sync_accepted_members(bot: Bot):
                  COALESCE(NULLIF(bu.username,''), a.username, '') AS username
           FROM applications a
           LEFT JOIN bot_users bu ON bu.user_id = a.user_id
-          WHERE a.id = (
-            SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id = a.user_id
-          )
-            AND a.status='accepted'
+          WHERE a.status='accepted'
+            AND a.id = (
+              SELECT MAX(a2.id) FROM applications a2
+              WHERE a2.user_id = a.user_id AND a2.status='accepted'
+            )
             AND a.user_id NOT IN (SELECT user_id FROM directory_exclusions)
         """)
         accepted_users = await cur.fetchall()
@@ -450,7 +438,6 @@ async def member_poster(bot: Bot, page: int = 0):
             AND EXISTS (
               SELECT 1 FROM applications a
               WHERE a.user_id=m.user_id
-                AND a.id=(SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id=m.user_id)
                 AND a.status='accepted'
             )
           ORDER BY sort_time DESC, first_name COLLATE NOCASE
@@ -554,7 +541,6 @@ async def show_manage_list(message: Message, bot: Bot, page: int = 0, excluded: 
                   AND EXISTS (
                     SELECT 1 FROM applications a
                     WHERE a.user_id=m.user_id
-                      AND a.id=(SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id=m.user_id)
                       AND a.status='accepted'
                   )
                 ORDER BY COALESCE(b.last_updated,m.last_seen,'') DESC
@@ -655,9 +641,7 @@ async def show_member_search(message: Message, bot: Bot, term: str, prompt_messa
             LEFT JOIN directory_exclusions d ON d.user_id=x.user_id
             WHERE (d.user_id IS NOT NULL OR EXISTS (
                 SELECT 1 FROM applications a
-                WHERE a.user_id=x.user_id
-                  AND a.id=(SELECT MAX(a2.id) FROM applications a2 WHERE a2.user_id=x.user_id)
-                  AND a.status='accepted'
+                WHERE a.user_id=x.user_id AND a.status='accepted'
             ))
               AND (
                 CAST(x.user_id AS TEXT)=?
@@ -823,14 +807,15 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
 
     elif data == "leave:confirm":
         if not await has_accepted_membership(bot, query.from_user.id):
-            await query.answer("You must be an accepted, current group member to use this.", show_alert=True)
+            await query.answer("Only users with an accepted application can leave the directory.", show_alert=True)
             return
         await query.answer()
         await message.edit_text(
-            "⚠️ <b>Are you sure you want to leave Fytergram?</b>\n\n"
-            "You will be removed from the group. You can ask an owner about rejoining later.",
+            "⚠️ <b>Leave the FYTERS bot directory?</b>\n\n"
+            "Your profile will be hidden from the bot's FYTERS list. "
+            "You will remain in the actual Fytergram Telegram group.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="Yes, leave FG", callback_data="leave:yes", style="danger")],
+                [InlineKeyboardButton(text="Yes, leave bot list", callback_data="leave:yes", style="danger")],
                 [InlineKeyboardButton(text="↩️ Back", callback_data="home", style="primary")],
                 [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
             ]),
@@ -843,23 +828,21 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
     elif data == "leave:yes":
         user_id = query.from_user.id
         if not await has_accepted_membership(bot, user_id):
-            await query.answer("Your membership could not be verified.", show_alert=True)
+            await query.answer("Only users with an accepted application can leave the directory.", show_alert=True)
             return
-        try:
-            await bot.ban_chat_member(GROUP_ID, user_id)
-            await bot.unban_chat_member(GROUP_ID, user_id)
-            await query.answer("You have left Fytergram.")
-            await message.edit_text(
-                "🚪 <b>You have left Fytergram.</b>\n\n"
-                "If you want to return, contact a Fytergram owner.",
-                reply_markup=main_menu(),
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO directory_exclusions(user_id,removed_at) VALUES(?,?)",
+                (user_id, datetime.now(timezone.utc).isoformat(timespec="seconds")),
             )
-        except (TelegramBadRequest, TelegramForbiddenError) as exc:
-            log.warning("Voluntary leave failed for %s: %s", user_id, exc)
-            await query.answer(
-                "I couldn't remove you. The bot may lack permission, or your account may have admin/owner status.",
-                show_alert=True,
-            )
+            await db.commit()
+        await query.answer("Removed from the FYTERS bot directory.")
+        await message.edit_text(
+            "🚪 <b>You have left the FYTERS bot directory.</b>\n\n"
+            "Your profile is hidden from the bot's list. "
+            "Your membership in the actual Fytergram Telegram group is unchanged.",
+            reply_markup=main_menu(),
+        )
 
     elif data == "poster":
         await query.answer("Preparing the member directory…")
