@@ -1024,7 +1024,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
 
     elif data == "manage" or data.startswith("manage:page:") or data == "manage:excluded" or data.startswith("manage:excludedpage:"):
         if query.from_user.id not in await reviewers(bot):
-            await query.answer("Only the bot owner and current group admins can manage members.", show_alert=True)
+            await query.answer("Only the three configured Fytergram owners can manage members.", show_alert=True)
             return
         await query.answer()
         if data == "manage:excluded" or data.startswith("manage:excludedpage:"):
