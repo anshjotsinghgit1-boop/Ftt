@@ -498,6 +498,8 @@ async def member_poster(bot: Bot, page: int = 0):
     member_rows = {row[0]: list(row) for row in all_members}
     for admin in group_admins:
         admin_user = admin.user
+        if admin_user.is_bot:
+            continue
         uid = admin_user.id
         if uid in excluded_ids:
             continue
@@ -538,7 +540,7 @@ async def member_poster(bot: Bot, page: int = 0):
     except OSError:
         title_font, name_font, small_font = ImageFont.load_default(), ImageFont.load_default(), ImageFont.load_default()
     draw.text((width // 2, 58), "FYTERGRAM", font=title_font, fill="#ffffff", anchor="mm")
-    draw.text((width // 2, 132), f"COMMUNITY DIRECTORY  •  {total_count} REGISTERED", font=small_font, fill="#b9a9ff", anchor="mm")
+    draw.text((width // 2, 132), f"COMMUNITY DIRECTORY  •  {total_count} LISTED", font=small_font, fill="#b9a9ff", anchor="mm")
     draw.text((width // 2, 158), f"PAGE {page + 1} OF {total_pages}", font=small_font, fill="#8c7cc8", anchor="mm")
     if not members:
         draw.text((width // 2, 280), "No approved members yet. Users appear after their application is accepted.", font=name_font, fill="#ffffff", anchor="mm")
