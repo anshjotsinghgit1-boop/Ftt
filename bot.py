@@ -1055,8 +1055,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
     elif data == "about":
         await query.answer()
         await message.edit_text(
-            "💜 <b>About Fytergram</b>\n"
-            "<code>6136441301618403352</code>\n\n"
+            "<tg-emoji emoji-id=\"6136441301618403352\">💜</tg-emoji> <b>About Fytergram</b>\n\n"
             "Fytergram was built by <a href=\"https://t.me/Abymachuda\">Ishani</a>.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="↩️ Back to menu", callback_data="home", style="primary")],
