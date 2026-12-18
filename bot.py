@@ -5,6 +5,8 @@ import html
 import io
 import logging
 import os
+import subprocess
+from functools import lru_cache
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,9 +28,7 @@ load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DB_PATH = Path(os.getenv("DB_PATH", "data/fytergram.sqlite3"))
 GROUP_ID = int(os.getenv("GROUP_ID", "-1006078927572"))
-BOT_OWNER_ID = 8032922682
-GROUP_OWNER_ID = 7614288863
-OWNER_IDS = {BOT_OWNER_ID, GROUP_OWNER_ID, 8870869172, 8873463049, 9033860726}
+OWNER_IDS = {8870869172, 7614288863, 8032922682}
 GROUP_LINK = "https://t.me/+-CNcN1DQbc45NjFl"
 PAGE_SIZE = 8
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
@@ -235,17 +235,50 @@ async def is_member_searching(user_id: int) -> bool:
 
 
 async def reviewers(bot: Bot) -> set[int]:
-    ids = set(OWNER_IDS)
-    try:
-        admins = await bot.get_chat_administrators(GROUP_ID)
-        ids.update(a.user.id for a in admins)
-    except (TelegramBadRequest, TelegramForbiddenError) as exc:
-        log.warning("Could not fetch Fytergram admins: %s", exc)
-    return ids
+    # Bot administration and application notifications are restricted to the
+    # three explicitly configured owners. Telegram group admins are directory
+    # entries only; they do not receive bot-admin permissions or applications.
+    return set(OWNER_IDS)
 
 
 def is_owner(user_id: int) -> bool:
     return user_id in OWNER_IDS
+
+
+@lru_cache(maxsize=4096)
+def _font_for_character(codepoint: int, size: int):
+    """Ask fontconfig for a font that actually contains this Unicode character."""
+    try:
+        result = subprocess.run(
+            ["fc-match", "-f", "%{file}", f":charset={codepoint:04x}"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+        path = result.stdout.strip()
+        if result.returncode == 0 and path and Path(path).is_file():
+            return ImageFont.truetype(path, size)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def draw_centered_unicode_text(draw, center_x: int, center_y: int, value: str,
+                               size: int, fill: str, fallback_font):
+    """Render mixed-script/stylized names using per-character font fallback."""
+    glyphs = []
+    total_width = 0
+    for character in value:
+        font = _font_for_character(ord(character), size) or fallback_font
+        try:
+            glyph_width = draw.textlength(character, font=font)
+        except Exception:
+            font = fallback_font
+            glyph_width = draw.textlength(character, font=font)
+        glyphs.append((character, font, glyph_width))
+        total_width += glyph_width
+    x = center_x - total_width / 2
+    for character, font, glyph_width in glyphs:
+        draw.text((round(x), center_y), character, font=font, fill=fill, anchor="mm")
+        x += glyph_width
 
 
 async def has_accepted_application(bot: Bot, user_id: int) -> bool:
@@ -335,7 +368,7 @@ async def send_application(bot: Bot, message: Message):
     else:
         await message.answer(
             "Your application was saved, but no reviewer could be reached. "
-            "The owner and admins must open this bot and press /start once."
+            "The Fytergram owners must each open this bot and press /start once."
         )
 
 
@@ -574,7 +607,9 @@ async def member_poster(bot: Bot, page: int = 0):
             display_name = full[:max_name_chars].rstrip() + admin_suffix
         else:
             display_name = full[:22]
-        draw.text((x + card_w // 2, y + 157), display_name, font=name_font, fill="#ffffff", anchor="mm")
+        draw_centered_unicode_text(
+            draw, x + card_w // 2, y + 157, display_name, 22, "#ffffff", name_font
+        )
         handle = f"@{username}" if username else f"ID {uid}"
         if member_status == "admin":
             state, state_color = "GROUP ADMIN", "#ffcf80"
