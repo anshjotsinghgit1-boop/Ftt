@@ -255,7 +255,10 @@ def _font_for_character(codepoint: int, size: int):
         )
         path = result.stdout.strip()
         if result.returncode == 0 and path and Path(path).is_file():
-            return ImageFont.truetype(path, size)
+            try:
+                return ImageFont.truetype(path, size)
+            except OSError:
+                pass
     except (OSError, subprocess.SubprocessError):
         pass
     return None
