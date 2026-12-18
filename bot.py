@@ -740,38 +740,83 @@ async def group_start(message: Message):
     )
 
 
+async def show_home(message: Message, bot: Bot, user_id: int):
+    can_leave = await has_accepted_membership(bot, user_id)
+    if user_id in await reviewers(bot):
+        await message.edit_text(
+            "WELCOME OWNER 💜\n\nYou can review applications and manage members.",
+            reply_markup=owner_menu(can_leave=can_leave),
+        )
+    else:
+        await message.edit_text(
+            "WELCOME TO FYTERGRAM 💜\n\n"
+            "SUBMIT AN APPLICATION TO JOIN 💜\n"
+            "BAKI DOGLE LOG STAY AWAY 💜",
+            reply_markup=main_menu(can_leave=can_leave),
+        )
+
+
 async def callback_handler(query: CallbackQuery, bot: Bot):
     data = query.data or ""
-    if data == "apply":
+    message = query.message
+    if not message:
+        await query.answer()
+        return
+
+    if data == "home":
+        await query.answer()
+        await show_home(message, bot, query.from_user.id)
+
+    elif data == "close":
+        await query.answer("Closed.")
+        try:
+            await message.edit_text("Closed.", reply_markup=None)
+        except TelegramBadRequest:
+            await message.edit_reply_markup(reply_markup=None)
+
+    elif data == "apply":
         if await has_accepted_membership(bot, query.from_user.id):
             await query.answer("You're already an accepted Fytergram member.", show_alert=True)
-            await query.message.answer("You're already a Fytergram member.", reply_markup=main_menu(can_leave=True))
+            await message.edit_text(
+                "You're already a Fytergram member.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="↩️ Back", callback_data="home")],
+                    [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+                ]),
+            )
             return
         await set_waiting(query.from_user.id, True)
-        await query.message.answer(
+        await query.answer()
+        await message.edit_text(
             "📝 <b>Send your Fytergram application now.</b>\n\n"
             "Send one message explaining why you would like to join. "
             "You may send text, or one photo with a caption.\n\n"
-            "Your message will be shared with the Fytergram owner and current admins."
+            "Your message will be shared with the Fytergram owner and current admins.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="↩️ Back to menu", callback_data="home")],
+                [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+            ]),
         )
-        await query.answer()
+
     elif data == "leave:confirm":
         if not await has_accepted_membership(bot, query.from_user.id):
             await query.answer("You must be an accepted, current group member to use this.", show_alert=True)
             return
         await query.answer()
-        await query.message.answer(
+        await message.edit_text(
             "⚠️ <b>Are you sure you want to leave Fytergram?</b>\n\n"
             "You will be removed from the group. You can ask an owner about rejoining later.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="Yes, leave FG", callback_data="leave:yes", style="danger")],
-                [InlineKeyboardButton(text="Cancel", callback_data="leave:no", style="primary")],
+                [InlineKeyboardButton(text="↩️ Back", callback_data="home", style="primary")],
+                [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
             ]),
         )
+
     elif data == "leave:no":
         await query.answer("Leaving cancelled.")
-        if query.message:
-            await query.message.edit_reply_markup(reply_markup=None)
+        await show_home(message, bot, query.from_user.id)
+
     elif data == "leave:yes":
         user_id = query.from_user.id
         if not await has_accepted_membership(bot, user_id):
@@ -781,9 +826,7 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             await bot.ban_chat_member(GROUP_ID, user_id)
             await bot.unban_chat_member(GROUP_ID, user_id)
             await query.answer("You have left Fytergram.")
-            if query.message:
-                await query.message.edit_reply_markup(reply_markup=None)
-            await query.message.answer(
+            await message.edit_text(
                 "🚪 <b>You have left Fytergram.</b>\n\n"
                 "If you want to return, contact a Fytergram owner.",
                 reply_markup=main_menu(),
@@ -794,99 +837,145 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
                 "I couldn't remove you. The bot may lack permission, or your account may have admin/owner status.",
                 show_alert=True,
             )
-    elif data == "poster" or data.startswith("poster:"):
-        if data == "poster:noop":
-            await query.answer()
-            return
-        page = int(data.split(":", 1)[1]) if ":" in data else 0
+
+    elif data == "poster":
         await query.answer("Preparing the member directory…")
+        origin_id = message.message_id
         try:
-            poster, page, total_pages, total_count = await member_poster(bot, page)
-            caption = "FYTERGRAM MEMBERS 💜"
-            await query.message.answer_photo(
-                poster,
-                caption=caption,
-                parse_mode=None,
-                caption_entities=[
-                    MessageEntity(type=MessageEntityType.BOLD, offset=0, length=17),
-                    MessageEntity(
-                        type=MessageEntityType.CUSTOM_EMOJI,
-                        offset=18,
-                        length=2,
-                        custom_emoji_id="6084656159376018904",
-                    ),
-                ],
-                reply_markup=poster_navigation(page, total_pages),
+            await message.edit_text(
+                "💜 <b>FYTERGRAM MEMBERS</b>\nThe directory is displayed below.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="↩️ Back to menu", callback_data="home", style="primary")],
+                    [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+                ]),
+            )
+            poster, page, total_pages, total_count = await member_poster(bot, 0)
+            await bot.send_photo(
+                chat_id=message.chat.id,
+                photo=poster,
+                caption=f"FYTERGRAM MEMBERS 💜\n{total_count} listed",
+                reply_markup=poster_navigation(page, total_pages, origin_id),
             )
         except Exception:
             log.exception("Member poster failed")
-            await query.message.answer("Could not create the member poster right now.")
-    elif (data == "manage" or data.startswith("manage:page:") or data.startswith("manage:excludedpage:")
-          or data in ("manage:search", "manage:cancel", "manage:excluded", "manage:cancelled")):
+            await message.edit_text(
+                "Could not create the member directory right now.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="↩️ Back to menu", callback_data="home")],
+                    [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+                ]),
+            )
+
+    elif data == "poster:noop":
+        await query.answer()
+
+    elif data.startswith("poster:back:") or data.startswith("poster:close:"):
+        origin_id = int(data.rsplit(":", 1)[1])
+        await query.answer("Back to menu." if data.startswith("poster:back:") else "Closed.")
+        try:
+            await message.delete()
+        except TelegramBadRequest:
+            pass
+        try:
+            if data.startswith("poster:back:"):
+                await bot.edit_message_text(
+                    chat_id=message.chat.id,
+                    message_id=origin_id,
+                    text=("WELCOME OWNER 💜\n\nYou can review applications and manage members."
+                          if query.from_user.id in await reviewers(bot)
+                          else "WELCOME TO FYTERGRAM 💜\n\nSUBMIT AN APPLICATION TO JOIN 💜\nBAKI DOGLE LOG STAY AWAY 💜"),
+                    reply_markup=(owner_menu(can_leave=await has_accepted_membership(bot, query.from_user.id))
+                                  if query.from_user.id in await reviewers(bot)
+                                  else main_menu(can_leave=await has_accepted_membership(bot, query.from_user.id))),
+                )
+            else:
+                await bot.edit_message_text(
+                    chat_id=message.chat.id, message_id=origin_id, text="Closed.", reply_markup=None
+                )
+        except TelegramBadRequest:
+            pass
+
+    elif data.startswith("poster:"):
+        parts = data.split(":")
+        if len(parts) != 3:
+            await query.answer("Invalid page.", show_alert=True)
+            return
+        page, origin_id = int(parts[1]), int(parts[2])
+        await query.answer("Loading page…")
+        try:
+            poster, page, total_pages, total_count = await member_poster(bot, page)
+            await message.edit_media(
+                media=InputMediaPhoto(
+                    media=poster,
+                    caption=f"FYTERGRAM MEMBERS 💜\n{total_count} listed",
+                ),
+                reply_markup=poster_navigation(page, total_pages, origin_id),
+            )
+        except Exception:
+            log.exception("Member poster page failed")
+            await query.answer("Could not load this page.", show_alert=True)
+
+    elif data == "manage" or data.startswith("manage:page:") or data == "manage:excluded" or data.startswith("manage:excludedpage:"):
         if query.from_user.id not in await reviewers(bot):
             await query.answer("Only the bot owner and current group admins can manage members.", show_alert=True)
             return
-        if data == "manage:search":
-            await set_member_search(query.from_user.id, True)
-            await query.answer()
-            await query.message.answer("🔎 Send a member's name, @username, or numeric Telegram ID.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Cancel", callback_data="manage:cancel")]]))
-            return
-        if data == "manage:cancel":
-            await set_member_search(query.from_user.id, False)
-            await query.answer("Search cancelled.")
-            await query.message.answer("Member management", reply_markup=manage_menu_keyboard())
-            return
-        if data == "manage:cancelled":
-            await query.answer("Closed.")
-            return
-        if data == "manage:excluded":
-            await query.answer()
-            await show_manage_list(query.message, bot, 0, excluded=True)
-            return
-        if data.startswith("manage:excludedpage:"):
-            page = int(data.rsplit(":", 1)[1])
-            await query.answer()
-            await show_manage_list(query.message, bot, page, excluded=True)
-            return
-        page = int(data.rsplit(":", 1)[1]) if data.startswith("manage:page:") else 0
         await query.answer()
-        await show_manage_list(query.message, bot, page)
-    elif data.startswith("manage:select:"):
+        if data == "manage:excluded" or data.startswith("manage:excludedpage:"):
+            page = int(data.rsplit(":", 1)[1]) if data.startswith("manage:excludedpage:") else 0
+            await show_manage_list(message, bot, page, excluded=True)
+        else:
+            page = int(data.rsplit(":", 1)[1]) if data.startswith("manage:page:") else 0
+            await show_manage_list(message, bot, page)
+
+    elif data == "manage:search":
         if query.from_user.id not in await reviewers(bot):
             await query.answer("Not authorized.", show_alert=True)
             return
         await query.answer()
-        await show_member_actions(query.message, bot, int(data.rsplit(":", 1)[1]))
+        await message.edit_text(
+            "🔎 <b>Search members</b>\nSend a name, @username, or Telegram ID.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="↩️ Back", callback_data="manage:cancel")],
+                [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+            ]),
+        )
+        await set_member_search(query.from_user.id, True, message.message_id)
+
+    elif data == "manage:cancel":
+        await set_member_search(query.from_user.id, False)
+        await query.answer("Search cancelled.")
+        await show_manage_list(message, bot)
+
+    elif data.startswith("manage:select:") or data.startswith("manage:excludedselect:"):
+        if query.from_user.id not in await reviewers(bot):
+            await query.answer("Not authorized.", show_alert=True)
+            return
+        excluded_view = data.startswith("manage:excludedselect:")
+        uid = int(data.rsplit(":", 1)[1])
+        await query.answer()
+        await show_member_actions(message, bot, uid, excluded_view=excluded_view)
+
     elif data.startswith("manage:remove:"):
         if not is_owner(query.from_user.id):
             await query.answer("Only Fytergram owners can remove members.", show_alert=True)
             return
         uid = int(data.rsplit(":", 1)[1])
         async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute("INSERT OR REPLACE INTO directory_exclusions(user_id,removed_at) VALUES(?,?)", (uid, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+            await db.execute(
+                "INSERT OR REPLACE INTO directory_exclusions(user_id,removed_at) VALUES(?,?)",
+                (uid, datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
             await db.commit()
-        group_result = "Group membership was not changed."
-        if uid not in OWNER_IDS:
-            try:
-                target = await bot.get_chat_member(GROUP_ID, uid)
-                if target.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
-                    if target.status not in (ChatMemberStatus.LEFT, ChatMemberStatus.KICKED):
-                        await bot.ban_chat_member(GROUP_ID, uid)
-                        await bot.unban_chat_member(GROUP_ID, uid)
-                    group_result = "The bot also removed them from the group."
-                else:
-                    group_result = "They are a group admin/owner, so the bot did not remove them from the group."
-            except (TelegramBadRequest, TelegramForbiddenError) as exc:
-                log.info("Directory removal succeeded; group removal unavailable for %s: %s", uid, exc)
-                group_result = "Group removal was unavailable; directory removal still succeeded."
         await query.answer("Removed from directory.")
-        await query.message.answer(
-            f"✅ <a href=\"tg://user?id={uid}\">Member</a> hidden from FYTERS. {esc(group_result)}",
+        await message.edit_text(
+            f"✅ <a href=\"tg://user?id={uid}\">Member</a> hidden from FYTERS. "
+            "Their Telegram group membership was not changed.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="↩️ Back to Manage Members", callback_data="manage", style="primary")],
-                [InlineKeyboardButton(text="Cancel", callback_data="manage:cancelled")],
-            ])
+                [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+            ]),
         )
+
     elif data.startswith("manage:restore:"):
         if query.from_user.id not in await reviewers(bot):
             await query.answer("Not authorized.", show_alert=True)
@@ -896,17 +985,23 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             await db.execute("DELETE FROM directory_exclusions WHERE user_id=?", (uid,))
             await db.commit()
         await query.answer("Member restored.")
-        await query.message.answer(f"✅ <a href=\"tg://user?id={uid}\">Member</a> is visible in the directory again.", reply_markup=manage_menu_keyboard())
+        await show_manage_list(message, bot)
+
     elif data.startswith("manage:groupask:"):
         if not is_owner(query.from_user.id):
             await query.answer("Only Fytergram owners can remove members from the group.", show_alert=True)
             return
         uid = int(data.rsplit(":", 1)[1])
         await query.answer()
-        await query.message.answer(f"⚠️ Confirm removal of <a href=\"tg://user?id={uid}\">this member</a> from the Fytergram group?", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Yes, remove from group", callback_data=f"manage:groupremove:{uid}", style="danger")],
-            [InlineKeyboardButton(text="Cancel", callback_data=f"manage:select:{uid}")],
-        ]))
+        await message.edit_text(
+            f"⚠️ Confirm removal of <a href=\"tg://user?id={uid}\">this member</a> from the Fytergram group?",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="Yes, remove from group", callback_data=f"manage:groupremove:{uid}", style="danger")],
+                [InlineKeyboardButton(text="↩️ Cancel", callback_data=f"manage:select:{uid}", style="primary")],
+                [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+            ]),
+        )
+
     elif data.startswith("manage:groupremove:"):
         if not is_owner(query.from_user.id):
             await query.answer("Only Fytergram owners can remove members from the group.", show_alert=True)
@@ -923,19 +1018,33 @@ async def callback_handler(query: CallbackQuery, bot: Bot):
             await bot.ban_chat_member(GROUP_ID, uid)
             await bot.unban_chat_member(GROUP_ID, uid)
             await query.answer("Member removed from group.")
-            await query.message.answer(f"✅ <a href=\"tg://user?id={uid}\">Member</a> was removed from the group. Their directory exclusion remains.")
+            await message.edit_text(
+                f"✅ <a href=\"tg://user?id={uid}\">Member</a> was removed from the group. "
+                "Their directory status is unchanged.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="↩️ Back to member", callback_data=f"manage:select:{uid}", style="primary")],
+                    [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+                ]),
+            )
         except (TelegramBadRequest, TelegramForbiddenError) as exc:
             log.warning("Group removal failed for %s: %s", uid, exc)
             await query.answer("Could not remove user. Check the bot's administrator permissions.", show_alert=True)
+
     elif data == "about":
         await query.answer()
-        await query.message.answer(
+        await message.edit_text(
             "💜 <b>About Fytergram</b>\n\n"
-            "Tap <b>Send application</b> to apply. The group owner and current administrators review applications."
+            "Tap <b>Send application</b> to apply. The group owner and current administrators review applications.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="↩️ Back to menu", callback_data="home", style="primary")],
+                [InlineKeyboardButton(text="✖️ Close", callback_data="close", style="danger")],
+            ]),
         )
+
     elif data.startswith("review:"):
         _, decision, raw_id = data.split(":")
         await application_review(query, bot, decision, int(raw_id))
+
     else:
         await query.answer("Unknown action.", show_alert=True)
 
