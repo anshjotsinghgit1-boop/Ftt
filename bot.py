@@ -60,7 +60,8 @@ def welcome_message():
     entities = []
     search_from = 0
     for emoji_id in emoji_ids:
-        offset = text.index("💜", search_from)
+        codepoint_offset = text.index("💜", search_from)
+        offset = len(text[:codepoint_offset].encode("utf-16-le")) // 2
         entities.append(MessageEntity(
             type=MessageEntityType.CUSTOM_EMOJI,
             offset=offset,
@@ -726,37 +727,13 @@ async def start_handler(message: Message):
             reply_markup=owner_menu(can_leave=can_leave),
         )
     else:
-        welcome_text = (
-            "WELCOME TO FYTERGRAM 💜\n\n"
-            "SUBMIT AN APPLICATION TO JOIN 💜\n"
-            "BAKI DOGLE LOG STAY AWAY 💜"
-        )
+        welcome_text, welcome_entities = welcome_message()
         await message.answer(
             welcome_text,
             parse_mode=None,
-            entities=[
-                MessageEntity(
-                    type=MessageEntityType.CUSTOM_EMOJI,
-                    offset=21,
-                    length=2,
-                    custom_emoji_id="5848256284616297541",
-                ),
-                MessageEntity(
-                    type=MessageEntityType.CUSTOM_EMOJI,
-                    offset=55,
-                    length=2,
-                    custom_emoji_id="5449659559788443034",
-                ),
-                MessageEntity(
-                    type=MessageEntityType.CUSTOM_EMOJI,
-                    offset=83,
-                    length=2,
-                    custom_emoji_id="5395755821848083159",
-                ),
-            ],
+            entities=welcome_entities,
             reply_markup=main_menu(can_leave=can_leave),
         )
-
 
 async def group_start(message: Message):
     await message.answer(
