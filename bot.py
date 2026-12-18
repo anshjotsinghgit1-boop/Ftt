@@ -253,6 +253,7 @@ async def send_application(bot: Bot, message: Message):
     text = message.text or message.caption or "(No written message)"
     photo_id = message.photo[-1].file_id if message.photo else None
     async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("BEGIN IMMEDIATE")
         cur = await db.execute("SELECT next_number FROM application_sequence WHERE singleton=1")
         sequence_row = await cur.fetchone()
         await cur.close()
@@ -349,7 +350,7 @@ async def application_review(query: CallbackQuery, bot: Bot, decision: str, app_
     await query.answer("Decision saved.")
     if query.message:
         await query.message.answer(
-            f"Application #{app_number or app_id} for <a href=\"tg://user?id={user_id}\">{esc(applicant_name)}</a>: <b>{new_status.upper()}</b> "
+            f"Application #{app_number if app_number is not None else 'legacy'} for <a href=\"tg://user?id={user_id}\">{esc(applicant_name)}</a>: <b>{new_status.upper()}</b> "
             f"by <a href=\"tg://user?id={reviewer}\">reviewer</a>."
         )
 
@@ -476,6 +477,8 @@ async def member_poster(bot: Bot, page: int = 0):
         handle = f"@{username}" if username else f"ID {uid}"
         if member_status == "bot_registered":
             state, state_color = "BOT REGISTERED", "#8dc7ff"
+        elif member_status == "approved":
+            state, state_color = "APPLICATION ACCEPTED", "#8ce0b0"
         elif member_status in ("left", "kicked"):
             state, state_color = "LEFT GROUP", "#ff9b9b"
         else:
